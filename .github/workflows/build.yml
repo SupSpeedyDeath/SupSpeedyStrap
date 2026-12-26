@@ -16,7 +16,7 @@ jobs:
       - name: Setup Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Build Rust Micro-Core v2.0 (ssstrap_core.dll)
+      - name: Build Rust Micro-Core v3.0 (ssstrap_core.dll)
         shell: pwsh
         run: |
           cd rust_core
@@ -36,7 +36,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
-      - name: Package SupSpeedyStrap v2.0 with PyInstaller
+      - name: Package SupSpeedyStrap v3.0 with PyInstaller
         shell: pwsh
         run: |
           pyinstaller --noconfirm --clean --onedir --windowed `
@@ -50,6 +50,7 @@ jobs:
             --collect-all "winrt" `
             --hidden-import "clr" `
             --hidden-import "PIL.ImageTk" `
+            --hidden-import "PIL.ImageGrab" `
             --hidden-import "tkinter" `
             main.py
 
@@ -68,10 +69,10 @@ jobs:
           }
           & $iscc "installer\setup.iss"
 
-      - name: Upload SupSpeedyStrap v2.0 Artifacts
+      - name: Upload SupSpeedyStrap v3.0 Final Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: SupSpeedyStrap-Windows-v2.0-Stage2
+          name: SupSpeedyStrap-Windows-v3.0-Final
           path: |
             release_out/SupSpeedyStrap_Setup.exe
             release_out/SupSpeedyStrap_Portable.zip
