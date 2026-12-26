@@ -31,7 +31,8 @@ if __name__ == "__main__":
     elif "--preview-splash" in args:
         run_splash_launcher(launch_uri=None, preview_only=True)
     elif "--launch-with-splash" in args:
-        run_splash_launcher(launch_uri=None, preview_only=False)
+        uri_param = next((a[6:] for a in args if a.startswith("--uri=")), None)
+        run_splash_launcher(launch_uri=uri_param, preview_only=False)
     elif "--settings" in args:
         run_main_ui()
     else:

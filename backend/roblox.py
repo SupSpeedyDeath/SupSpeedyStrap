@@ -149,12 +149,23 @@ class RobloxManager:
         return self.launch_roblox_prepared(prep, launch_uri) if prep.get("ok") else prep
 
     def launch_place(self, place_id: int, job_id: str = "") -> dict:
-        deeplink = f"roblox://experiences/start?placeId={int(place_id)}" + (f"&gameInstanceId={job_id}" if job_id else "")
-        self.prepare_before_launch(launch_uri=deeplink)
-        if os.name == "nt":
-            try: os.startfile(deeplink); return {"ok": True, "deeplink": deeplink}
-            except Exception as e: return {"ok": False, "error": str(e)}
-        return {"ok": True, "deeplink": deeplink}
+        """Launches a Roblox place/server DIRECTLY via SupSpeedyStrap (never delegates to Voidstrap or external protocol handlers)."""
+        pid = int(place_id)
+        jid = str(job_id or "").strip()
+        deeplink = f"roblox://experiences/start?placeId={pid}" + (f"&gameInstanceId={jid}" if jid else "")
+        prep = self.prepare_before_launch(launch_uri=deeplink)
+        if not prep.get("ok"):
+            return prep
+        if self.cfg.data.get("splash", {}).get("enabled", True):
+            try:
+                subprocess.Popen(
+                    get_self_command(["--launch-with-splash", f"--uri={deeplink}"]),
+                    creationflags=(0x00000008 if os.name == "nt" else 0),
+                )
+                return {"ok": True, "deeplink": deeplink, "via_splash": True}
+            except Exception:
+                pass
+        return self.launch_roblox_prepared(prep, launch_uri=deeplink)
 
     def launch_via_custom_splash(self) -> dict:
         if not self.cfg.data.get("splash", {}).get("enabled", True): return self.launch_roblox()

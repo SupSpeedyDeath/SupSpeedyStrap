@@ -25,6 +25,8 @@ from .overlay_renderers import (
 )
 from .network_hub import RobloxNetworkHub
 from .translator import translate_text, ocr_and_translate_chat
+from .ocr_selector import open_ocr_region_selector, show_mini_translation_popup
+from .shader_bloom import _get_roblox_rect, capture_window_thumbnail, build_bloom_overlay
 from .automation import MacroAndAfkRunner, enumerate_roblox_windows, trim_background_roblox_ram
 from .discord_rpc import DiscordRPCClient
 from .tray import TrayController
@@ -272,6 +274,8 @@ class OverlayDaemon:
                 self.push_toast("⚡ Rust Eco-RAM", [f"Память Roblox оптимизирована ({max(cnt, len(enumerate_roblox_windows()))} ок.)"], "#22c55e", 3.0)
             elif act == "rejoin":
                 self._rejoin_current(False)
+            elif act == "ocr_select":
+                self._hk_translate_ocr()
             elif act == "test_server_toast":
                 sample = {
                     "place_id": 0,
@@ -497,14 +501,23 @@ class OverlayDaemon:
 
     def _hk_translate_ocr(self):
         tr_cfg = self.cfg.data.get("translator", {})
-        if not tr_cfg.get("enabled", True): return
-        def worker():
-            res = ocr_and_translate_chat(tr_cfg.get("ocr_region", {}), tr_cfg.get("incoming_lang", "ru"))
-            if res.get("ok") and res.get("translated"):
-                self.push_toast("👁️ Перевод чата (OCR)", [ln.strip() for ln in res["translated"].splitlines() if ln.strip()][:4], "#a855f7", 6.5)
-            else:
-                self.push_toast("👁️ OCR Переводчик", [res.get("error", "Текст не найден")], "#f43f5e", 3.5)
-        threading.Thread(target=worker, daemon=True).start()
+        if not tr_cfg.get("enabled", True):
+            return
+        def on_saved(region):
+            self.cfg.data["translator"]["ocr_region"] = region
+            self.cfg.save()
+        def on_res(region, res):
+            self.root.after(0, lambda: show_mini_translation_popup(
+                self.root, self.screen_w, self.screen_h, region,
+                res.get("original", ""), res.get("translated", ""),
+                res.get("error", "") if not res.get("ok") else "",
+            ))
+        self.root.after(0, lambda: open_ocr_region_selector(
+            self.root, self.screen_w, self.screen_h,
+            tr_cfg.get("incoming_lang", "ru"),
+            on_region_saved=on_saved,
+            on_result=on_res,
+        ))
 
     def _poll_hotkeys(self):
         hk = self.cfg.data.get("hotkeys", {})

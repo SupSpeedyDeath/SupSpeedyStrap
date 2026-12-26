@@ -289,3 +289,59 @@ class AssetModManager:
         self.apply_font(pdir, "default")
         self.apply_smooth_plastic(pdir, False)
         return {"ok": True}
+
+SHADER_TIERS = {
+    "lite": {
+        "name_ru": "Слабый ПК (LUT only • 0 мс)",
+        "bloom_enabled": False,
+        "bloom_radius": 0,
+        "bloom_intensity": 0.0,
+        "vignette": 0.0,
+        "fps_limit": 0,
+        "downscale": 4,
+    },
+    "medium": {
+        "name_ru": "Средний ПК (Bloom + Tint • ~30 FPS)",
+        "bloom_enabled": True,
+        "bloom_radius": 10,
+        "bloom_intensity": 0.24,
+        "vignette": 0.14,
+        "fps_limit": 30,
+        "downscale": 6,
+    },
+    "ultra": {
+        "name_ru": "Сильный ПК (HDR Bloom + Виньетка • ~60 FPS)",
+        "bloom_enabled": True,
+        "bloom_radius": 18,
+        "bloom_intensity": 0.38,
+        "vignette": 0.24,
+        "fps_limit": 60,
+        "downscale": 4,
+    },
+}
+
+EXTRA_SHADER_PRESETS = {
+    "ref_neon_gloss": {
+        "name_ru": "Ref Neon Gloss (Неон и глянец)", "name_en": "Ref Neon Gloss",
+        "gamma": 1.12, "contrast": 1.32, "brightness": 0.03,
+        "r_mul": 1.08, "g_mul": 0.96, "b_mul": 1.12,
+        "tint_hex": "#7c3aed", "tint_alpha": 0.05, "scanlines": False,
+        "bloom_threshold": 175, "bloom_strength": 0.36, "saturation": 1.35, "vignette": 0.22,
+    },
+    "ref_golden_temple": {
+        "name_ru": "Ref Golden Temple (Тёплое золото)", "name_en": "Ref Golden Temple",
+        "gamma": 1.04, "contrast": 1.34, "brightness": 0.01,
+        "r_mul": 1.13, "g_mul": 1.02, "b_mul": 0.86,
+        "tint_hex": "#f59e0b", "tint_alpha": 0.06, "scanlines": False,
+        "bloom_threshold": 180, "bloom_strength": 0.32, "saturation": 1.28, "vignette": 0.26,
+    },
+    "ref_hdr_sky": {
+        "name_ru": "Ref HDR Sky (Яркий HDR-день)", "name_en": "Ref HDR Sky",
+        "gamma": 1.14, "contrast": 1.28, "brightness": 0.04,
+        "r_mul": 1.05, "g_mul": 1.04, "b_mul": 1.08,
+        "tint_hex": "#38bdf8", "tint_alpha": 0.04, "scanlines": False,
+        "bloom_threshold": 190, "bloom_strength": 0.28, "saturation": 1.24, "vignette": 0.16,
+    },
+}
+
+SHADER_PRESETS.update(EXTRA_SHADER_PRESETS)

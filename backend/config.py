@@ -5,7 +5,7 @@ import ctypes
 from pathlib import Path
 
 APP_NAME = "SupSpeedyStrap"
-APP_VERSION = "4.0.0-final"
+APP_VERSION = "5.1.0-final"
 
 def get_resource_dir() -> Path:
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
@@ -134,7 +134,7 @@ DEFAULT_CONFIG = {
     "shaders": {
         "enabled": False, "preset": "off", "gamma": 1.08, "contrast": 1.14,
         "brightness": 0.02, "r_mul": 1.04, "g_mul": 1.00, "b_mul": 0.97,
-        "tint_hex": "#ff8844", "tint_alpha": 0.06, "scanlines": False,
+        "tint_hex": "#ff8844", "tint_alpha": 0.06, "scanlines": False, "tier": "medium", "bloom_enabled": True, "bloom_threshold": 180, "bloom_strength": 0.26, "saturation": 1.22, "vignette": 0.16,
     },
     # Stage 4: ALL global hotkeys UNBOUND ("") by default!
     "hotkeys": {

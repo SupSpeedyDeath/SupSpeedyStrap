@@ -584,6 +584,7 @@ function syncUI() {
   document.getElementById("inShB").value = Math.round((sh.b_mul??1)*100); document.getElementById("vShB").textContent = (sh.b_mul??1).toFixed(2);
   document.getElementById("inShTint").value = sh.tint_hex || "#ff8844"; document.getElementById("inShTintAlpha").value = Math.round((sh.tint_alpha??0)*100);
   document.getElementById("swShScanlines").checked = !!sh.scanlines;
+  const st = document.getElementById("selShTier"); if (st) st.value = sh.tier || "medium";
 
   const mods = cfg.mods;
   document.querySelectorAll("[data-mod-pack]").forEach((c) => c.classList.toggle("active", c.dataset.modPack === mods.active_pack));
@@ -888,6 +889,7 @@ function bindEvents() {
   const onShaderToggle = async (checked) => { const p = checked && STATE.config.shaders.preset === "off" ? "rtx_glow" : STATE.config.shaders.preset; const r = await pywebview.api.update_shaders({ enabled: checked, preset: p }); if (r.ok) { STATE.config.shaders = r.shaders; STATE.overlay_running = r.overlay_running; syncUI(); toast(checked ? `Шейдер ВКЛ (${p}) 🌈` : "Шейдер выключен"); } };
   document.getElementById("swShaders").onchange = (e) => onShaderToggle(e.target.checked);
   document.getElementById("qShaders").onchange = (e) => onShaderToggle(e.target.checked);
+  const selTierEl = document.getElementById("selShTier"); if (selTierEl) selTierEl.onchange = async (e) => { const r = await pywebview.api.update_shaders({ tier: e.target.value, bloom_enabled: e.target.value !== "lite" }); if (r.ok) { STATE.config.shaders = r.shaders; syncUI(); toast(`Уровень шейдера: ${e.target.value.toUpperCase()}`); } };
   document.getElementById("btnResetShaders").onclick = async () => { const r = await pywebview.api.reset_shaders(); if (r.ok) { STATE.config.shaders = r.shaders; syncUI(); toast("Цвета сброшены ✅"); } };
   const applyCustomShaderSliders = async () => {
     const r = await pywebview.api.update_shaders({ enabled: true, preset: "custom", gamma: Number(document.getElementById("inShGamma").value)/100, contrast: Number(document.getElementById("inShContrast").value)/100, brightness: Number(document.getElementById("inShBright").value)/100, r_mul: Number(document.getElementById("inShR").value)/100, g_mul: Number(document.getElementById("inShG").value)/100, b_mul: Number(document.getElementById("inShB").value)/100, tint_hex: document.getElementById("inShTint").value, tint_alpha: Number(document.getElementById("inShTintAlpha").value)/100, scanlines: document.getElementById("swShScanlines").checked });

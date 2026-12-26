@@ -214,6 +214,14 @@
             <div class="card-title"><span>🌈 Безопасная Шейдер-студия (0% бана, 0% инжекта)</span><div style="display:flex; gap:10px; align-items:center;"><button class="btn btn-danger" id="btnResetShaders">↺ Сбросить цвета</button><label class="switch"><input type="checkbox" id="swShaders" /><span class="slider"></span></label></div></div>
             <p class="card-desc" style="margin-bottom:12px;">Аппаратный GPU Gamma/Contrast/Color LUT через Rust + лёгкий фильтр. Хоткей переключения можно задать во вкладке «Хоткеи».</p>
             <div class="chips" id="shaderPresetChips"></div>
+            <div class="setting-row" style="margin-top:8px;">
+              <div><strong>Уровень под железо (Оптимизация)</strong><div class="card-desc">Lite — 0 мс (только LUT), Medium — Bloom + виньетка, Ultra — максимум HDR</div></div>
+              <select id="selShTier" style="min-width:210px;">
+                <option value="lite">Слабый ПК (Lite • 0 мс)</option>
+                <option value="medium">Средний ПК (Medium • Bloom)</option>
+                <option value="ultra">Сильный ПК (Ultra • HDR)</option>
+              </select>
+            </div>
           </div>
           <div class="card">
             <div class="card-title">🎛️ Тонкая настройка своего шейдера (Custom)</div>
