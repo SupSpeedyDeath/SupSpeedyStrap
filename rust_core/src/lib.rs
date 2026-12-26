@@ -1,4 +1,4 @@
-//! SupSpeedyStrap Rust Micro-Core v3.0
+//! SupSpeedyStrap Rust Micro-Core v4.0
 //! Zero external crates, ultra-fast native Windows helper:
 //! - Multi-Instance mutex holder (2+ Roblox windows)
 //! - Eco RAM trimmer (EmptyWorkingSet)
@@ -8,7 +8,8 @@
 //! - True Click-Through Ghost Mode (WS_EX_LAYERED | WS_EX_TRANSPARENT)
 //! - Foreground Roblox window detector + window title setter + exact move/resize
 //! - Hardware Post-FX Gamma LUT (SetDeviceGammaRamp)
-//! - Safe OS-level Macro / Autoclicker SendInput (keys + mouse buttons)
+//! - Safe OS-level Macro / Autoclicker / Wallhop SendInput (keys + mouse buttons + mouse move)
+//! - Native Win32 ICMP ping (IcmpSendEcho) to actual Roblox server IP
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -31,6 +32,8 @@ mod win {
     pub const MOUSEEVENTF_LEFTUP: u32 = 0x0004;
     pub const MOUSEEVENTF_RIGHTDOWN: u32 = 0x0008;
     pub const MOUSEEVENTF_RIGHTUP: u32 = 0x0010;
+    pub const MOUSEEVENTF_MIDDLEDOWN: u32 = 0x0020;
+    pub const MOUSEEVENTF_MIDDLEUP: u32 = 0x0040;
     pub const KEYEVENTF_KEYUP: u32 = 0x0002;
 
     pub const GWL_EXSTYLE: i32 = -20;
@@ -113,6 +116,21 @@ mod win {
         pub u: InputUnion,
     }
 
+    #[repr(C)]
+    pub struct IcmpEchoReply {
+        pub address: u32,
+        pub status: u32,
+        pub round_trip_time: u32,
+        pub data_size: u16,
+        pub reserved: u16,
+        pub data: *mut c_void,
+        pub ttl: u8,
+        pub tos: u8,
+        pub flags: u8,
+        pub options_size: u8,
+        pub options_data: *mut u8,
+    }
+
     #[link(name = "kernel32")]
     extern "system" {
         pub fn CreateMutexW(lp_mutex_attributes: *mut c_void, b_initial_owner: i32, lp_name: *const u16) -> *mut c_void;
@@ -168,6 +186,22 @@ mod win {
         pub fn EmptyWorkingSet(h_process: *mut c_void) -> i32;
     }
 
+    #[link(name = "iphlpapi")]
+    extern "system" {
+        pub fn IcmpCreateFile() -> *mut c_void;
+        pub fn IcmpCloseHandle(icmp_handle: *mut c_void) -> i32;
+        pub fn IcmpSendEcho(
+            icmp_handle: *mut c_void,
+            destination_address: u32,
+            request_data: *const c_void,
+            request_size: u16,
+            request_options: *const c_void,
+            reply_buffer: *mut c_void,
+            reply_size: u32,
+            timeout: u32,
+        ) -> u32;
+    }
+
     pub fn to_wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
@@ -188,7 +222,7 @@ mod win {
 }
 
 #[no_mangle]
-pub extern "C" fn ss_core_version() -> u32 { 300 }
+pub extern "C" fn ss_core_version() -> u32 { 400 }
 
 #[no_mangle]
 pub extern "C" fn ss_enable_multi_instance() -> i32 {
@@ -260,6 +294,28 @@ pub extern "C" fn ss_send_safe_afk_pulse() -> i32 {
     { 0 }
 }
 
+/// Relative mouse movement via OS SendInput (Wallhop & camera macros)
+#[no_mangle]
+pub extern "C" fn ss_send_mouse_move(dx: i32, dy: i32) -> i32 {
+    #[cfg(windows)]
+    unsafe {
+        let inp = win::Input {
+            r#type: win::INPUT_MOUSE,
+            #[cfg(target_pointer_width = "64")]
+            _pad: 0,
+            u: win::InputUnion {
+                mi: win::MouseInput {
+                    dx, dy, mouse_data: 0, dw_flags: win::MOUSEEVENTF_MOVE,
+                    time: 0, dw_extra_info: 0,
+                },
+            },
+        };
+        if win::SendInput(1, &inp, std::mem::size_of::<win::Input>() as i32) == 1 { 1 } else { 0 }
+    }
+    #[cfg(not(windows))]
+    { let _ = (dx, dy); 0 }
+}
+
 #[no_mangle]
 pub extern "C" fn ss_send_key_vk(vk: u16, is_up: i32) -> i32 {
     #[cfg(windows)]
@@ -290,7 +346,9 @@ pub extern "C" fn ss_send_mouse_btn(btn: i32, is_up: i32) -> i32 {
             (0, false) => win::MOUSEEVENTF_LEFTDOWN,
             (0, true) => win::MOUSEEVENTF_LEFTUP,
             (1, false) => win::MOUSEEVENTF_RIGHTDOWN,
-            _ => win::MOUSEEVENTF_RIGHTUP,
+            (1, true) => win::MOUSEEVENTF_RIGHTUP,
+            (2, false) => win::MOUSEEVENTF_MIDDLEDOWN,
+            _ => win::MOUSEEVENTF_MIDDLEUP,
         };
         let inp = win::Input {
             r#type: win::INPUT_MOUSE,
@@ -304,6 +362,35 @@ pub extern "C" fn ss_send_mouse_btn(btn: i32, is_up: i32) -> i32 {
     }
     #[cfg(not(windows))]
     { let _ = (btn, is_up); 0 }
+}
+
+/// Native Win32 ICMP Echo ping to IPv4 address (4 octets a.b.c.d). Returns RTT in ms, or -1 on error/timeout.
+#[no_mangle]
+pub extern "C" fn ss_icmp_ping_ipv4(a: u8, b: u8, c: u8, d: u8, timeout_ms: u32) -> i32 {
+    #[cfg(windows)]
+    unsafe {
+        let h = win::IcmpCreateFile();
+        if h.is_null() || (h as isize) == -1 { return -1; }
+        let dest_ip = u32::from_le_bytes([a, b, c, d]);
+        let payload = [0x53u8; 16];
+        let mut reply_buf = [0u8; 128];
+        let count = win::IcmpSendEcho(
+            h,
+            dest_ip,
+            payload.as_ptr() as *const c_void,
+            payload.len() as u16,
+            std::ptr::null(),
+            reply_buf.as_mut_ptr() as *mut c_void,
+            reply_buf.len() as u32,
+            timeout_ms.clamp(200, 3000),
+        );
+        win::IcmpCloseHandle(h);
+        if count == 0 { return -1; }
+        let rep = &*(reply_buf.as_ptr() as *const win::IcmpEchoReply);
+        if rep.status == 0 { rep.round_trip_time as i32 } else { -1 }
+    }
+    #[cfg(not(windows))]
+    { let _ = (a, b, c, d, timeout_ms); -1 }
 }
 
 #[no_mangle]

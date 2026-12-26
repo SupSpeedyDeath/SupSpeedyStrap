@@ -1,4 +1,11 @@
-import os, sys, time, json, atexit, socket, ctypes, threading
+import os
+import sys
+import time
+import json
+import queue
+import atexit
+import ctypes
+import threading
 from collections import deque
 import tkinter as tk
 from PIL import ImageTk
@@ -7,11 +14,21 @@ from .config import ConfigManager, get_data_dir
 from .rust_bridge import RustCoreBridge
 from .mods import SHADER_PRESETS
 from .music_smtc import MusicSMTCWatcher
-from .overlay_renderers import render_music_card, render_keystrokes, render_mini_hud, render_toast_card, rgba_to_premul_bgra
+from .fps_etw import DxgiEtwFpsMeter
+from .overlay_renderers import (
+    render_music_card,
+    render_keystrokes,
+    render_mini_hud,
+    render_server_join_card,
+    render_toast_card,
+    rgba_to_premul_bgra,
+)
 from .network_hub import RobloxNetworkHub
 from .translator import translate_text, ocr_and_translate_chat
-from .automation import MacroAndAfkRunner
+from .automation import MacroAndAfkRunner, enumerate_roblox_windows, trim_background_roblox_ram
 from .discord_rpc import DiscordRPCClient
+from .tray import TrayController
+
 
 def _get_tk_hwnd(win: tk.Toplevel) -> int:
     try:
@@ -22,54 +39,6 @@ def _get_tk_hwnd(win: tk.Toplevel) -> int:
     except Exception:
         return 0
 
-class DwmFpsMeter:
-    def __init__(self):
-        self.fps, self.low_1pct = 60, 60
-        self._deltas = deque(maxlen=120)
-        self._last_t = time.perf_counter()
-        self._last_present = 0
-        self._dwmapi = None
-        if os.name == "nt":
-            try: self._dwmapi = ctypes.windll.dwmapi
-            except Exception: pass
-
-    def sample(self):
-        now = time.perf_counter()
-        dt = now - self._last_t
-        self._last_t = now
-        if dt <= 0: return
-        if self._dwmapi:
-            try:
-                class DWM_TIMING_INFO(ctypes.Structure):
-                    _fields_ = [
-                        ("cbSize", ctypes.c_uint32), ("rateRefreshNum", ctypes.c_uint32), ("rateRefreshDen", ctypes.c_uint32),
-                        ("qpcRefreshPeriod", ctypes.c_uint64), ("rateComposeNum", ctypes.c_uint32), ("rateComposeDen", ctypes.c_uint32),
-                        ("qpcVBlank", ctypes.c_uint64), ("cRefresh", ctypes.c_uint64), ("cDXRefresh", ctypes.c_uint32),
-                        ("qpcCompose", ctypes.c_uint64), ("cFrame", ctypes.c_uint64), ("cDXPresent", ctypes.c_uint32),
-                        ("cRefreshFrame", ctypes.c_uint64), ("cFrameSubmitted", ctypes.c_uint64), ("cDXPresentSubmitted", ctypes.c_uint32),
-                        ("cFrameConfirmed", ctypes.c_uint64), ("cDXPresentConfirmed", ctypes.c_uint32), ("cRefreshConfirmed", ctypes.c_uint64),
-                        ("cDXRefreshConfirmed", ctypes.c_uint32), ("cFramesLate", ctypes.c_uint64), ("cFramesOutstanding", ctypes.c_uint32),
-                        ("cFrameDisplayed", ctypes.c_uint64), ("qpcFrameDisplayed", ctypes.c_uint64), ("cRefreshFrameDisplayed", ctypes.c_uint64),
-                        ("cFrameComplete", ctypes.c_uint64), ("qpcFrameComplete", ctypes.c_uint64), ("cFramePending", ctypes.c_uint64),
-                        ("qpcFramePending", ctypes.c_uint64), ("cFramesDisplayed", ctypes.c_uint64), ("cFramesComplete", ctypes.c_uint64),
-                        ("cFramesPending", ctypes.c_uint64), ("cFramesAvailable", ctypes.c_uint64), ("cFramesDropped", ctypes.c_uint64),
-                        ("cFramesMissed", ctypes.c_uint64), ("cRefreshNextDisplayed", ctypes.c_uint64), ("cRefreshNextPresented", ctypes.c_uint64),
-                        ("cRefreshesDisplayed", ctypes.c_uint64), ("cRefreshesPresented", ctypes.c_uint64), ("cRefreshStarted", ctypes.c_uint64),
-                        ("cPixelsReceived", ctypes.c_uint64), ("cPixelsDrawn", ctypes.c_uint64), ("cBuffersEmpty", ctypes.c_uint64),
-                    ]
-                info = DWM_TIMING_INFO()
-                info.cbSize = ctypes.sizeof(DWM_TIMING_INFO)
-                if self._dwmapi.DwmGetCompositionTimingInfo(0, ctypes.byref(info)) == 0:
-                    cf = int(info.cRefresh)
-                    if self._last_present > 0 and cf > self._last_present:
-                        self._deltas.append(max(1.0, min(999.0, (cf - self._last_present) / dt)))
-                    self._last_present = cf
-            except Exception:
-                pass
-        if self._deltas:
-            sorted_f = sorted(self._deltas)
-            self.fps = int(round(sum(self._deltas) / len(self._deltas)))
-            self.low_1pct = int(round(sorted_f[max(0, int(len(sorted_f) * 0.05) - 1)]))
 
 class LayeredGlassWindow:
     def __init__(self, root: tk.Tk, rust: RustCoreBridge, screen_w: int, screen_h: int,
@@ -84,7 +53,7 @@ class LayeredGlassWindow:
         self.fallback_canvas = tk.Canvas(self.win, bg="#000000", highlightthickness=0)
         self.fallback_canvas.pack(fill="both", expand=True)
         self._tk_img = None
-        self.x, self.y, self.w, self.h = 24, 24, 100, 50
+        self.x, self.y, self.w, self.h = 0, 0, 100, 50
         self.visible, self.ghost_applied, self.hitboxes, self._last_bgra = False, None, {}, None
         self._mode, self._drag_off_x, self._drag_off_y = None, 0, 0
         self._resize_start_x, self._resize_start_y, self._resize_start_scale = 0, 0, 1.0
@@ -161,29 +130,43 @@ class LayeredGlassWindow:
             self.win.withdraw()
             self.visible, self.ghost_applied = False, None
 
+
 class OverlayDaemon:
     def __init__(self):
         self.cfg = ConfigManager()
         self.rust = RustCoreBridge()
         self.music = MusicSMTCWatcher()
-        self.fps_meter = DwmFpsMeter()
+        self.fps_meter = DxgiEtwFpsMeter()
         self.net = RobloxNetworkHub()
         self.auto = MacroAndAfkRunner(self.rust)
-        self.rpc = DiscordRPCClient()
+        self.rpc = DiscordRPCClient(self.cfg.data.get("discord_rpc", {}).get("client_id", ""))
+        self.tray = TrayController(self)
 
-        self.start_ts, self.ping_ms, self._last_cfg_mtime, self._running = time.time(), 0, 0.0, True
-        self._shader_applied_key, self._hotkey_prev, self._prev_mouse_mask = None, {}, 0
+        self.ping_ms = -1
+        self._last_cfg_mtime = 0.0
+        self._running = True
+        self._shader_applied_key = None
+        self._hotkey_prev = {}
+        self._prev_mouse_mask = 0
         self._lmb_clicks, self._rmb_clicks = deque(maxlen=80), deque(maxlen=80)
         self._last_ks_render_key, self._last_hud_render_key = None, None
-        self._toast_until, self._toast_data, self._last_reconnect_ts = 0.0, None, 0.0
+        self._toast_until = 0.0
+        self._toast_img = None
+        self._toast_corner = "bottom_right"
+        self._last_reconnect_ts = 0.0
+        self._action_queue = queue.Queue()
 
         self.data_dir = get_data_dir()
         self.pid_file = self.data_dir / "overlay_daemon.pid"
         self.stop_file = self.data_dir / "overlay_daemon.stop"
+        self.cmd_file = self.data_dir / "overlay_daemon.cmd"
         self.live_srv_file = self.data_dir / "live_server.json"
-        if self.stop_file.exists():
-            try: self.stop_file.unlink()
-            except Exception: pass
+        self.live_rpc_file = self.data_dir / "live_rpc.json"
+
+        for f in (self.stop_file, self.cmd_file):
+            if f.exists():
+                try: f.unlink()
+                except Exception: pass
         self.pid_file.write_text(str(os.getpid()), encoding="utf-8")
         atexit.register(self._cleanup)
 
@@ -216,21 +199,90 @@ class OverlayDaemon:
         self._build_crosshair_window()
         self._build_shader_tint_window()
 
+        # Start persistent subsystems
+        self.fps_meter.start()
+        self.tray.start()
+        mus_cfg = self.cfg.data["overlays"]["music"]
+        self.music.set_options(bool(mus_cfg.get("enabled")), mus_cfg.get("source_filter", "all"))
+
         threading.Thread(target=self._ping_loop, daemon=True).start()
-        threading.Thread(target=self._music_loop, daemon=True).start()
         threading.Thread(target=self._network_log_loop, daemon=True).start()
 
     def _cleanup(self):
         self._running = False
+        try: self.music.stop()
+        except Exception: pass
+        try: self.fps_meter.stop()
+        except Exception: pass
+        try: self.tray.stop()
+        except Exception: pass
         try: self.rust.reset_gamma_ramp()
         except Exception: pass
-        try: self.rpc.close()
-        except Exception: pass
+        try:
+            self.rpc.clear()
+            self.rpc.close()
+        except Exception:
+            pass
         try:
             if self.pid_file.exists() and self.pid_file.read_text().strip() == str(os.getpid()):
                 self.pid_file.unlink()
         except Exception:
             pass
+
+    def schedule_ui_action(self, action: str):
+        self._action_queue.put(action)
+
+    def _process_queued_actions(self):
+        # Also poll command file written by Settings UI (e.g. test_server_toast)
+        if self.cmd_file.exists():
+            try:
+                cmd_txt = self.cmd_file.read_text(encoding="utf-8").strip()
+                self.cmd_file.unlink(missing_ok=True)
+                if cmd_txt:
+                    self._action_queue.put(cmd_txt)
+            except Exception:
+                pass
+
+        while not self._action_queue.empty():
+            act = self._action_queue.get_nowait()
+            if act == "exit":
+                self._cleanup()
+                self.root.quit()
+                return
+            elif act == "toggle_ghost":
+                self._hk_toggle_ghost()
+            elif act in ("toggle_hud", "toggle_keystrokes", "toggle_music", "toggle_crosshair"):
+                self._toggle_ov_flag(act.replace("toggle_", ""))
+            elif act == "toggle_shaders":
+                sh = self.cfg.data["shaders"]
+                en = not bool(sh.get("enabled", False))
+                sh["enabled"] = en
+                if en and sh.get("preset") == "off":
+                    sh["preset"] = "rtx_glow"
+                self.cfg.save()
+            elif act == "reset_shaders":
+                self.cfg.data["shaders"]["enabled"] = False
+                self.cfg.data["shaders"]["preset"] = "off"
+                self.cfg.save()
+                self.rust.reset_gamma_ramp()
+            elif act == "trim_ram":
+                cnt = trim_background_roblox_ram(self.rust)
+                for _hwnd, pid in enumerate_roblox_windows():
+                    self.rust.trim_process_ram(pid)
+                self.push_toast("⚡ Rust Eco-RAM", [f"Память Roblox оптимизирована ({max(cnt, len(enumerate_roblox_windows()))} ок.)"], "#22c55e", 3.0)
+            elif act == "rejoin":
+                self._rejoin_current(False)
+            elif act == "test_server_toast":
+                sample = {
+                    "place_id": 0,
+                    "game_name": self.net.current.get("game_name") or "Пример игры Roblox",
+                    "game_icon_path": self.net.current.get("game_icon_path") or "",
+                    "server_type": self.net.current.get("server_type") or "public",
+                    "full_location": self.net.current.get("full_location") or "Frankfurt, Hesse, Germany",
+                    "flag_path": self.net.current.get("flag_path") or "",
+                    "server_uptime_sec": self.net.current.get("server_uptime_sec") if self.net.current.get("server_uptime_sec", -1) >= 0 else 5420,
+                }
+                self.push_server_toast(sample, False)
 
     def _set_live_scale(self, key: str, scale: float):
         self.cfg.data["overlays"][key]["scale"] = round(float(scale), 2)
@@ -252,53 +304,68 @@ class OverlayDaemon:
             m["show_lyrics"] = not bool(m.get("show_lyrics", True))
             self.cfg.save()
 
-    def push_toast(self, title: str, lines: list, accent: str = "#38bdf8", duration: float = 5.5):
-        self._toast_data = (title, lines, accent)
+    def push_toast(self, title: str, lines: list, accent: str = "#38bdf8", duration: float = 5.0):
+        self._toast_img = render_toast_card(title, lines, accent)
+        self._toast_corner = self.cfg.data.get("network", {}).get("toast_corner", "bottom_right")
         self._toast_until = time.time() + duration
 
-    def _ping_loop(self):
-        while self._running:
-            try:
-                t0 = time.perf_counter()
-                s = socket.create_connection(("www.roblox.com", 443), timeout=1.5)
-                s.close()
-                self.ping_ms = int((time.perf_counter() - t0) * 1000)
-            except Exception:
-                self.ping_ms = 0
-            time.sleep(2.5)
+    def push_server_toast(self, srv: dict, is_blacklisted: bool = False):
+        net_cfg = self.cfg.data.get("network", {})
+        self._toast_img = render_server_join_card(srv, net_cfg, is_blacklisted=is_blacklisted)
+        self._toast_corner = net_cfg.get("toast_corner", "bottom_right")
+        dur = max(2, min(20, int(net_cfg.get("toast_duration_sec", 6))))
+        self._toast_until = time.time() + dur
 
-    def _music_loop(self):
+    def _toast_coords(self, w: int, h: int) -> tuple:
+        c = self._toast_corner or "bottom_right"
+        if c == "top_right":
+            return (self.screen_w - w - 18, 18)
+        elif c == "top_left":
+            return (18, 18)
+        elif c == "bottom_left":
+            return (18, self.screen_h - h - 58)
+        return (self.screen_w - w - 18, self.screen_h - h - 58)
+
+    def _ping_loop(self):
+        """Real ICMP Echo ping strictly to the current Roblox game server IP (no fake website ping!)."""
         while self._running:
             try:
-                if self.cfg.data["overlays"]["music"].get("enabled"):
-                    self.music.poll()
+                srv = self.net.current
+                ip = srv.get("server_ip") or ""
+                if srv.get("in_game") and ip and not ip.startswith("127."):
+                    rtt = self.rust.icmp_ping_ip(ip, timeout_ms=1200)
+                    self.ping_ms = rtt if rtt >= 0 else -1
+                else:
+                    self.ping_ms = -1
             except Exception:
-                pass
-            time.sleep(0.70)
+                self.ping_ms = -1
+            time.sleep(2.0)
+
+    def _write_json_atomic(self, path, data: dict):
+        try:
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(path)
+        except Exception:
+            pass
 
     def _network_log_loop(self):
         while self._running:
             try:
-                changed, disc_code, srv = self.net.poll_log()
-                try:
-                    tmp = self.live_srv_file.with_suffix(".tmp")
-                    tmp.write_text(json.dumps(srv, ensure_ascii=False), encoding="utf-8")
-                    tmp.replace(self.live_srv_file)
-                except Exception:
-                    pass
+                wins = enumerate_roblox_windows()
+                pids = [pid for _hwnd, pid in wins]
+                self.fps_meter.set_target_pids(pids)
+
+                changed, disc_code, srv = self.net.poll_log(roblox_running=bool(wins))
+                self._write_json_atomic(self.live_srv_file, srv)
+
                 net_cfg = self.cfg.data.get("network", {})
                 if changed and srv.get("in_game"):
-                    self.start_ts = srv.get("joined_ts") or time.time()
                     cc = (srv.get("country_code") or "").upper()
                     bl = [c.upper() for c in net_cfg.get("blacklist_regions", [])]
                     is_bad = bool(cc and cc in bl and net_cfg.get("auto_warn_blacklist", True))
                     if net_cfg.get("server_toast_enabled", True):
-                        title = f"⚠️ Чёрный список: {srv['region_label']}" if is_bad else f"🌍 Сервер: {srv['region_label']}"
-                        lines = [
-                            f"Игра: {srv.get('game_name') or srv.get('place_id')}",
-                            f"Пинг: ~{self.ping_ms} ms • Жми F4 для быстрого реджойна" if is_bad else f"Пинг: ~{self.ping_ms} ms • Удачной катки!",
-                        ]
-                        self.push_toast(title, lines, "#f43f5e" if is_bad else "#38bdf8", 6.0)
+                        self.push_server_toast(srv, is_blacklisted=is_bad)
 
                 if disc_code and net_cfg.get("auto_reconnect", False):
                     if disc_code in net_cfg.get("reconnect_codes", [277, 278, 279]) and srv.get("place_id") and (time.time() - self._last_reconnect_ts > 20):
@@ -306,17 +373,25 @@ class OverlayDaemon:
                         self.push_toast(f"🔄 Авто-реконнект (Код {disc_code})", ["Переподключаемся к серверу..."], "#a855f7", 4.5)
                         self._rejoin_current(False)
 
+                # Smart Discord RPC v4.0 (Custom Client ID + real status reporting + game icon URL)
                 rpc_cfg = self.cfg.data.get("discord_rpc", {})
-                if rpc_cfg.get("enabled") and not self.cfg.data.get("launch", {}).get("stealth_mode", False):
+                stealth = bool(self.cfg.data.get("launch", {}).get("stealth_mode", False))
+                self.rpc.set_client_id(rpc_cfg.get("client_id", ""))
+                if rpc_cfg.get("enabled") and not stealth:
                     if srv.get("in_game"):
                         det = srv.get("game_name") or f"Roblox ({srv.get('place_id')})" if rpc_cfg.get("show_game", True) else "Играет в Roblox"
-                        reg_part = f"🌍 {srv.get('region_label')}" if (rpc_cfg.get("show_region", True) and srv.get("region_label")) else ""
-                        st_custom = rpc_cfg.get("custom_state") or "SupSpeedyStrap v3.0"
-                        self.rpc.update(det, f"{reg_part} • {st_custom}" if reg_part else st_custom, int(srv.get("joined_ts") or self.start_ts) if rpc_cfg.get("show_timer", True) else None)
+                        reg_part = f"{srv.get('region_label')}" if (rpc_cfg.get("show_region", True) and srv.get("region_label")) else ""
+                        st_custom = rpc_cfg.get("custom_state") or "SupSpeedyStrap"
+                        state_line = f"{reg_part} • {st_custom}" if reg_part else st_custom
+                        ts_val = int(srv.get("joined_ts")) if (rpc_cfg.get("show_timer", True) and srv.get("joined_ts")) else None
+                        self.rpc.update(det, state_line, start_ts=ts_val, large_image=srv.get("game_icon_url") or "", large_text=det)
                     else:
-                        self.rpc.update("SupSpeedyStrap v3.0", rpc_cfg.get("custom_state") or "В меню лаунчера", None)
+                        self.rpc.update("SupSpeedyStrap v4.0", rpc_cfg.get("custom_state") or "В меню лаунчера", start_ts=None)
                 else:
                     self.rpc.clear()
+                    if stealth and rpc_cfg.get("enabled"):
+                        self.rpc.status.update({"connected": False, "code": "stealth", "message": "На паузе (Стелс-режим)"})
+                self._write_json_atomic(self.live_rpc_file, self.rpc.status)
             except Exception:
                 pass
             time.sleep(2.0)
@@ -444,15 +519,24 @@ class OverlayDaemon:
             ("translate_ocr", self._hk_translate_ocr),
             ("quick_rejoin", lambda: self._rejoin_current(False)),
         ]:
-            key_str = hk.get(name, "")
-            if not key_str: continue
+            key_str = (hk.get(name) or "").strip()
+            if not key_str:
+                continue
             down = self.rust.is_hotkey_down(key_str)
-            if down and not self._hotkey_prev.get(name, False): fn()
+            if down and not self._hotkey_prev.get(name, False):
+                fn()
             self._hotkey_prev[name] = down
 
     def _toggle_ov_flag(self, key: str):
-        self.cfg.data["overlays"][key]["enabled"] = not bool(self.cfg.data["overlays"][key].get("enabled", False))
+        d = self.cfg.data["overlays"][key]
+        new_state = not bool(d.get("enabled", False))
+        d["enabled"] = new_state
+        # Stage 4 Item 6: when enabling, snap to top-left (0, 0) & never force Ghost Mode!
+        if new_state and key in ("hud", "keystrokes", "music"):
+            d["x"] = 0
+            d["y"] = 0
         self.cfg.save()
+        self._last_hud_render_key = self._last_ks_render_key = None
 
     def _hk_cycle_shader(self):
         order = ["off", "rtx_glow", "cyber_crisp", "horror_vhs", "night_vision", "vibrant", "ultra_light"]
@@ -465,10 +549,10 @@ class OverlayDaemon:
 
     def _hk_toggle_ghost(self):
         ov = self.cfg.data["overlays"]
-        ov["ghost_mode"] = not bool(ov.get("ghost_mode", True))
+        ov["ghost_mode"] = not bool(ov.get("ghost_mode", False))
         self.cfg.save()
         self._last_hud_render_key = self._last_ks_render_key = None
-        self.push_toast("👻 Режим оверлеев", ["Призрак ВКЛ (клики сквозь)" if ov["ghost_mode"] else "Режим правки! Двигай и меняй размер за угол"], "#38bdf8", 3.0)
+        self.push_toast("👻 Режим призрака", ["ВКЛ (клики сквозь)" if ov["ghost_mode"] else "ВЫКЛ (можно двигать и ресайзить)"], "#38bdf8", 3.0)
 
     def _reload_config_if_changed(self):
         try:
@@ -485,12 +569,18 @@ class OverlayDaemon:
             try: self.stop_file.unlink()
             except Exception: pass
             self._cleanup(); self.root.quit(); return
+
+        self._process_queued_actions()
+        if not self._running:
+            return
+
         self._poll_hotkeys()
         ov = self.cfg.data["overlays"]
         roblox_fg = self.rust.is_roblox_focused()
         self.auto.tick_fast(self.cfg.data.get("automation", {}), roblox_fg)
         visible = (not bool(ov.get("only_over_roblox", False))) or roblox_fg
-        global_ghost = bool(ov.get("ghost_mode", True))
+        global_ghost = bool(ov.get("ghost_mode", False))
+
         ks_cfg = ov["keystrokes"]
         if ks_cfg.get("enabled") and visible:
             mask, now = self.rust.poll_keystrokes(), time.perf_counter()
@@ -500,62 +590,102 @@ class OverlayDaemon:
             while self._lmb_clicks and now - self._lmb_clicks[0] > 1.0: self._lmb_clicks.popleft()
             while self._rmb_clicks and now - self._rmb_clicks[0] > 1.0: self._rmb_clicks.popleft()
             lc, rc = len(self._lmb_clicks), len(self._rmb_clicks)
-            rkey = (mask, lc if ks_cfg.get("show_mouse") else 0, rc if ks_cfg.get("show_mouse") else 0, ks_cfg.get("scale",1.0), ks_cfg.get("opacity",0.9), ks_cfg.get("accent"), bool(ks_cfg.get("show_mouse")), bool(ks_cfg.get("show_cps")), global_ghost)
+            rkey = (mask, lc if ks_cfg.get("show_mouse") else 0, rc if ks_cfg.get("show_mouse") else 0, ks_cfg.get("scale",1.0), ks_cfg.get("opacity",0.9), ks_cfg.get("accent"), bool(ks_cfg.get("show_mouse")), bool(ks_cfg.get("show_cps")), global_ghost, ks_cfg.get("x",0), ks_cfg.get("y",0))
             if rkey != self._last_ks_render_key or self.ov_ks._dirty_render or not self.ov_ks.visible:
                 self._last_ks_render_key, self.ov_ks._dirty_render = rkey, False
                 img, hb = render_keystrokes(mask, lc, rc, ks_cfg, unlocked=(not global_ghost))
-                self.ov_ks.show_image(img, int(ks_cfg.get("x", 24)), int(ks_cfg.get("y", 110)), hb, global_ghost)
+                self.ov_ks.show_image(img, int(ks_cfg.get("x", 0)), int(ks_cfg.get("y", 0)), hb, global_ghost)
         else:
             self.ov_ks.hide()
+
         self.root.after(18, self._tick_fast)
 
     def _tick_slow(self):
         self._reload_config_if_changed()
         self.fps_meter.sample()
         self.auto.tick_slow(self.cfg.data.get("automation", {}))
+
         ov = self.cfg.data["overlays"]
         visible = (not bool(ov.get("only_over_roblox", False))) or self.rust.is_roblox_focused()
-        global_ghost = bool(ov.get("ghost_mode", True))
-        custom_title = (self.cfg.data.get("launch", {}).get("custom_window_title") or "").strip()
-        if custom_title: self.rust.set_roblox_window_title(custom_title)
+        global_ghost = bool(ov.get("ghost_mode", False))
 
+        custom_title = (self.cfg.data.get("launch", {}).get("custom_window_title") or "").strip()
+        if custom_title:
+            self.rust.set_roblox_window_title(custom_title)
+
+        # --- 1. MINI-HUD (Real ETW FPS, Real Server ICMP Ping, Strict In-Game Timer!) ---
         hud_cfg = ov["hud"]
         if hud_cfg.get("enabled") and visible:
-            elapsed = max(0, int(time.time() - (self.net.current.get("joined_ts") or self.start_ts)))
-            mm, ss = divmod(elapsed, 60); hh, mm = divmod(mm, 60)
-            timer_str = f"{hh:02d}:{mm:02d}:{ss:02d}" if hh else f"{mm:02d}:{ss:02d}"
+            srv = self.net.current
+            in_game = bool(srv.get("in_game", False))
             sh = self.cfg.data["shaders"]
             sh_lbl = sh.get("preset", "off") if sh.get("enabled") else "off"
+
             parts = []
-            if hud_cfg.get("show_fps", True): parts.append(f"{self.fps_meter.fps} FPS")
-            if hud_cfg.get("show_1low", False): parts.append(f"1% {self.fps_meter.low_1pct}")
-            if hud_cfg.get("show_ping", True): parts.append(f"{self.ping_ms} ms")
-            if hud_cfg.get("show_timer", True): parts.append(timer_str)
-            if hud_cfg.get("show_clock", False): parts.append(time.strftime("%H:%M"))
-            if hud_cfg.get("show_shader", False) and sh_lbl != "off": parts.append(f"FX:{sh_lbl}")
-            hkey = (tuple(parts), hud_cfg.get("scale",1.0), hud_cfg.get("opacity",0.88), global_ghost)
+            if hud_cfg.get("show_fps", True):
+                if self.fps_meter.fps > 0:
+                    parts.append(f"{self.fps_meter.fps} FPS")
+                elif self.fps_meter.needs_admin:
+                    parts.append("FPS: Админ")
+                else:
+                    parts.append("— FPS")
+
+            if hud_cfg.get("show_1low", False):
+                parts.append(f"1% {self.fps_meter.low_1pct}" if self.fps_meter.low_1pct > 0 else "1% —")
+
+            if hud_cfg.get("show_ping", True):
+                if in_game and self.ping_ms >= 0:
+                    parts.append(f"{self.ping_ms} ms")
+                else:
+                    parts.append("— ms")
+
+            # Server Timer ONLY counts while actually on a Roblox server!
+            if hud_cfg.get("show_timer", True) and in_game and srv.get("joined_ts", 0) > 0:
+                elapsed = max(0, int(time.time() - float(srv["joined_ts"])))
+                mm, ss = divmod(elapsed, 60)
+                hh, mm = divmod(mm, 60)
+                parts.append(f"{hh:02d}:{mm:02d}:{ss:02d}" if hh else f"{mm:02d}:{ss:02d}")
+
+            if hud_cfg.get("show_clock", False):
+                parts.append(time.strftime("%H:%M"))
+            if hud_cfg.get("show_shader", False) and sh_lbl != "off":
+                parts.append(f"FX:{sh_lbl}")
+
+            hkey = (tuple(parts), hud_cfg.get("scale", 1.0), hud_cfg.get("opacity", 0.88), global_ghost, hud_cfg.get("x", 0), hud_cfg.get("y", 0))
             if hkey != self._last_hud_render_key or self.ov_hud._dirty_render or not self.ov_hud.visible:
                 self._last_hud_render_key, self.ov_hud._dirty_render = hkey, False
                 img, hb = render_mini_hud(parts, hud_cfg, unlocked=(not global_ghost))
-                self.ov_hud.show_image(img, int(hud_cfg.get("x", 24)), int(hud_cfg.get("y", 20)), hb, global_ghost)
+                self.ov_hud.show_image(img, int(hud_cfg.get("x", 0)), int(hud_cfg.get("y", 0)), hb, global_ghost)
         else:
             self.ov_hud.hide()
 
+        # --- 2. AURAHUD-POWERED GLASS MUSIC MINI-PLAYER ---
         mus_cfg = ov["music"]
-        if mus_cfg.get("enabled") and visible:
-            mus_ghost = bool(mus_cfg.get("ghost_mode", True)) and global_ghost
-            img, hb = render_music_card(self.music.state, self.music.get_live_position(), self.music.get_live_lyrics_triplet(), mus_cfg, unlocked=(not mus_ghost), anim_phase=time.perf_counter())
-            self.ov_music._dirty_render = False
-            self.ov_music.show_image(img, int(mus_cfg.get("x", 24)), int(mus_cfg.get("y", 340)), hb, mus_ghost)
+        mus_enabled = bool(mus_cfg.get("enabled", False))
+        self.music.set_options(mus_enabled, mus_cfg.get("source_filter", "all"))
+        if mus_enabled and visible:
+            snap = self.music.get_snapshot()
+            auto_hide = bool(mus_cfg.get("auto_hide_idle", False))
+            if auto_hide and (not snap.get("active") or not snap.get("playing")):
+                self.ov_music.hide()
+            else:
+                mus_ghost = bool(mus_cfg.get("ghost_mode", False)) or global_ghost
+                pos_sec = self.music.get_live_position()
+                triplet = self.music.get_live_lyrics_triplet(float(mus_cfg.get("lyrics_offset", 0.0)))
+                img, hb = render_music_card(snap, pos_sec, triplet, mus_cfg, unlocked=(not mus_ghost), anim_phase=time.perf_counter())
+                self.ov_music._dirty_render = False
+                self.ov_music.show_image(img, int(mus_cfg.get("x", 0)), int(mus_cfg.get("y", 0)), hb, mus_ghost)
         else:
             self.ov_music.hide()
 
-        if self._toast_data and time.time() < self._toast_until:
-            t_img = render_toast_card(*self._toast_data)
-            self.ov_toast.show_image(t_img, self.screen_w - t_img.width - 20, self.screen_h - t_img.height - 62, {}, True)
+        # --- 3. VOIDSTRAP-STYLE SERVER JOIN / SYSTEM TOAST ---
+        if self._toast_img is not None and time.time() < self._toast_until:
+            tx, ty = self._toast_coords(self._toast_img.width, self._toast_img.height)
+            self.ov_toast.show_image(self._toast_img, tx, ty, {}, True)
         else:
             self.ov_toast.hide()
 
+        # --- 4. CROSSHAIR (always centered & click-through) ---
         ch_cfg = ov["crosshair"]
         if ch_cfg.get("enabled") and visible:
             self._redraw_crosshair(ch_cfg)
@@ -565,14 +695,19 @@ class OverlayDaemon:
         elif self.win_ch.state() == "normal":
             self.win_ch.withdraw()
 
+        # --- 5. SAFE POST-FX SHADERS ---
         self._apply_shaders(self.cfg.data["shaders"], visible)
+
         self.root.after(240, self._tick_slow)
 
     def run(self):
         self.root.after(50, self._tick_fast)
         self.root.after(100, self._tick_slow)
-        try: self.root.mainloop()
-        finally: self._cleanup()
+        try:
+            self.root.mainloop()
+        finally:
+            self._cleanup()
+
 
 def run_overlay_daemon():
     OverlayDaemon().run()

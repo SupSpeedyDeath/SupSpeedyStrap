@@ -315,12 +315,26 @@ class FastFlagManager:
 
         return report
 
-    def apply_to_roblox(self, roblox_version_dir: Path, flags: dict, stealth_mode: bool = False) -> dict:
+    def parse_raw_json(self, raw_text: str) -> dict:
+        """Parses arbitrary FastFlags JSON WITHOUT Allowlist filtering (user's own risk)."""
+        cleaned = re.sub(r"//.*?$", "", raw_text or "", flags=re.MULTILINE)
+        cleaned = re.sub(r"/\*.*?\*/", "", cleaned, flags=re.DOTALL)
+        cleaned = re.sub(r",\s*([}\]])", r"\1", cleaned).strip()
+        if not cleaned:
+            return {"ok": True, "flags": {}, "count": 0}
+        try:
+            data = json.loads(cleaned)
+        except Exception as e:
+            return {"ok": False, "error": f"Ошибка синтаксиса JSON: {e}", "flags": {}}
+        if not isinstance(data, dict):
+            return {"ok": False, "error": "JSON должен быть объектом { ... }", "flags": {}}
+        return {"ok": True, "flags": data, "count": len(data)}
+
+    def apply_to_roblox(self, roblox_version_dir: Path, flags: dict, stealth_mode: bool = False, raw_flags: dict = None) -> dict:
         cs_dir = roblox_version_dir / "ClientSettings"
         cs_file = cs_dir / "ClientAppSettings.json"
 
-        if stealth_mode or not flags:
-            # In Stealth Mode or Default preset, remove ClientAppSettings.json completely for 100% vanilla client
+        if stealth_mode or (not flags and not raw_flags):
             if cs_file.exists():
                 try:
                     cs_file.unlink()
@@ -328,9 +342,19 @@ class FastFlagManager:
                     pass
             return {"ok": True, "stealth_cleaned": True, "count": 0}
 
-        # Double-check allowlist before writing
-        safe_flags = {k: v for k, v in flags.items() if k in ALLOWLIST_NAMES and not self._is_dangerous_flag(k)}
+        # Safe allowlist flags first
+        final_flags = {k: v for k, v in (flags or {}).items() if k in ALLOWLIST_NAMES and not self._is_dangerous_flag(k)}
+        # Unrestricted raw flags (explicitly enabled by user at own risk)
+        if raw_flags and isinstance(raw_flags, dict):
+            final_flags.update(raw_flags)
+
+        if not final_flags:
+            if cs_file.exists():
+                try: cs_file.unlink()
+                except Exception: pass
+            return {"ok": True, "count": 0}
+
         cs_dir.mkdir(parents=True, exist_ok=True)
         with open(cs_file, "w", encoding="utf-8") as f:
-            json.dump(safe_flags, f, indent=2)
-        return {"ok": True, "path": str(cs_file), "count": len(safe_flags)}
+            json.dump(final_flags, f, indent=2)
+        return {"ok": True, "path": str(cs_file), "count": len(final_flags)}

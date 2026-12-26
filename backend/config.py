@@ -5,7 +5,7 @@ import ctypes
 from pathlib import Path
 
 APP_NAME = "SupSpeedyStrap"
-APP_VERSION = "3.0.0-final"
+APP_VERSION = "4.0.0-final"
 
 def get_resource_dir() -> Path:
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
@@ -19,7 +19,7 @@ def get_data_dir() -> Path:
     else:
         p = Path.home() / f".{APP_NAME.lower()}"
     p.mkdir(parents=True, exist_ok=True)
-    for sub in ("backups", "profiles", "custom_meshes", "custom_mods", "splash_media"):
+    for sub in ("backups", "profiles", "custom_meshes", "custom_mods", "splash_media", "cache"):
         (p / sub).mkdir(exist_ok=True)
     return p
 
@@ -79,7 +79,11 @@ DEFAULT_CONFIG = {
         "headless_enabled": False, "korblox_enabled": False, "auto_reapply_on_update": True,
     },
     "fastflags": {
-        "preset": "esports", "enabled_flags": {}, "custom_json": {},
+        "preset": "default",
+        "enabled_flags": {},
+        "custom_json": {},
+        "raw_json": {},
+        "raw_enabled": False,
     },
     "basic_settings": {
         "fps_cap": 240, "graphics_quality": 0, "mouse_sensitivity": 0.5,
@@ -92,22 +96,35 @@ DEFAULT_CONFIG = {
         "active_pack": "none",
     },
     "overlays": {
-        "daemon_enabled": False, "only_over_roblox": False, "ghost_mode": True,
+        "daemon_enabled": False,
+        "only_over_roblox": False,
+        "ghost_mode": False,  # Stage 4: OFF by default so overlays are immediately draggable
         "hud": {
-            "enabled": True, "preset": "clean_pill", "x": 24, "y": 20, "scale": 1.0,
+            "enabled": False, "preset": "clean_pill", "x": 0, "y": 0, "scale": 1.0,
             "show_fps": True, "show_1low": False, "show_ping": True,
             "show_timer": True, "show_clock": False, "show_shader": False,
             "opacity": 0.88, "accent": "#38bdf8",
         },
         "keystrokes": {
-            "enabled": False, "x": 24, "y": 110, "scale": 1.0,
+            "enabled": False, "x": 0, "y": 0, "scale": 1.0,
             "show_space": True, "show_mouse": False, "show_cps": True,
             "opacity": 0.90, "accent": "#9b7bff",
         },
         "music": {
-            "enabled": False, "x": 24, "y": 340, "scale": 1.0,
-            "show_cover": True, "show_lyrics": True, "adaptive_color": True,
-            "ghost_mode": True, "opacity": 0.92, "accent": "#f43f5e",
+            "enabled": False, "x": 0, "y": 0, "scale": 1.0,
+            "size_preset": "standard",     # micro, compact, standard, karaoke
+            "source_filter": "all",        # all, spotify, yandex
+            "cover_shape": "circle",       # circle, rounded, vinyl
+            "cover_backdrop": True,
+            "backdrop_strength": 0.45,
+            "show_cover": True,
+            "show_lyrics": True,
+            "lyrics_offset": 0.0,
+            "adaptive_color": True,
+            "auto_hide_idle": False,
+            "ghost_mode": False,           # Stage 4: OFF by default
+            "opacity": 0.92,
+            "accent": "#9b7bff",
         },
         "crosshair": {
             "enabled": False, "style": "cross_dot", "size": 10, "thickness": 2,
@@ -115,19 +132,32 @@ DEFAULT_CONFIG = {
         },
     },
     "shaders": {
-        "enabled": False, "preset": "rtx_glow", "gamma": 1.08, "contrast": 1.14,
+        "enabled": False, "preset": "off", "gamma": 1.08, "contrast": 1.14,
         "brightness": 0.02, "r_mul": 1.04, "g_mul": 1.00, "b_mul": 0.97,
         "tint_hex": "#ff8844", "tint_alpha": 0.06, "scanlines": False,
     },
+    # Stage 4: ALL global hotkeys UNBOUND ("") by default!
     "hotkeys": {
-        "toggle_hud": "F6", "toggle_keystrokes": "F7", "toggle_music": "F8",
-        "toggle_crosshair": "F9", "cycle_shader": "F10", "toggle_ghost": "F11",
-        "translate_out": "F2", "translate_ocr": "F3", "quick_rejoin": "F4",
+        "toggle_hud": "",
+        "toggle_keystrokes": "",
+        "toggle_music": "",
+        "toggle_crosshair": "",
+        "cycle_shader": "",
+        "toggle_ghost": "",
+        "translate_out": "",
+        "translate_ocr": "",
+        "quick_rejoin": "",
     },
     "network": {
         "server_toast_enabled": True,
-        "preferred_regions": ["DE", "NL", "PL", "FI", "GB"],
-        "blacklist_regions": ["JP", "SG", "AU", "IN"],
+        "toast_show_icon": True,
+        "toast_show_type": True,
+        "toast_show_location": True,
+        "toast_show_uptime": True,
+        "toast_duration_sec": 6,
+        "toast_corner": "bottom_right",  # bottom_right, top_right, bottom_left, top_left
+        "preferred_regions": [],
+        "blacklist_regions": [],
         "auto_warn_blacklist": True,
         "auto_reconnect": False,
         "reconnect_codes": [277, 278, 279],
@@ -138,32 +168,38 @@ DEFAULT_CONFIG = {
     },
     "automation": {
         "anti_afk_enabled": False, "anti_afk_interval_min": 14, "eco_ram_auto": False,
-        "autoclicker": {"enabled": False, "button": "lmb", "cps": 12, "mode": "hold", "trigger_key": "F5"},
+        "autoclicker": {
+            "enabled": False, "button": "lmb", "cps": 12, "mode": "hold", "trigger_key": "",
+        },
         "macros": [
             {
-                "id": "tsb_dash_m1", "name": "TSB Dash + Q", "enabled": False,
-                "trigger_key": "XBUTTON1", "mode": "once",
+                "id": "builtin_wallhop",
+                "name": "Wallhop (Стандартный)",
+                "builtin": True,
+                "enabled": False,
+                "trigger_key": "",
+                "mode": "once",
+                "flick_dx": 420,
+                "flick_delay_ms": 22,
                 "steps": [
-                    {"type": "key", "key": "Q", "delay_ms": 40},
-                    {"type": "mouse", "button": "lmb", "delay_ms": 60},
+                    {"type": "mouse_move", "dx": 420, "dy": 0, "delay_ms": 18},
+                    {"type": "key", "key": "SPACE", "delay_ms": 22},
+                    {"type": "mouse_move", "dx": -420, "dy": 0, "delay_ms": 20},
                 ],
             }
         ],
     },
     "discord_rpc": {
-        "enabled": True, "show_game": True, "show_region": True,
-        "show_timer": True, "custom_state": "Без лагов и банов",
+        "enabled": False,
+        "client_id": "",
+        "show_game": True,
+        "show_region": True,
+        "show_timer": True,
+        "custom_state": "SupSpeedyStrap",
     },
     "quick_hub": {
-        "favorites": [
-            {"place_id": 10449761463, "name": "The Strongest Battlegrounds", "note": "Сайтама / Гаро", "icon": ""},
-            {"place_id": 9872472334, "name": "Evade", "note": "Быстрые катки", "icon": ""},
-            {"place_id": 6516141723, "name": "DOORS 👁️", "note": "Хоррор", "icon": ""},
-        ],
-        "game_profiles": [
-            {"place_id": 10449761463, "name": "TSB — Киберспорт", "fastflags_preset": "esports", "shader_preset": "cyber_crisp", "crosshair": True},
-            {"place_id": 9872472334, "name": "Evade — Яркий", "fastflags_preset": "esports", "shader_preset": "vibrant", "crosshair": False},
-        ],
+        "favorites": [],
+        "game_profiles": [],
         "vip_servers": [],
         "alts": [],
     },
@@ -190,12 +226,41 @@ class ConfigManager:
                 out[k] = v
         return out
 
+    def _migrate_v3_to_v4(self, cfg: dict) -> bool:
+        """One-time migration when upgrading from Stage 3 -> Stage 4."""
+        ver = str(cfg.get("version", ""))
+        if ver.startswith("4."):
+            return False
+        changed = True
+        cfg["version"] = APP_VERSION
+        # Clear Stage 3 default hotkeys so user starts clean on Stage 4
+        cfg["hotkeys"] = {k: "" for k in DEFAULT_CONFIG["hotkeys"]}
+        # Disable auto ghost mode
+        cfg["overlays"]["ghost_mode"] = False
+        cfg["overlays"]["music"]["ghost_mode"] = False
+        # Ensure built-in Wallhop exists and remove old personal TSB macro if untouched
+        macros = list(cfg.get("automation", {}).get("macros", []))
+        macros = [m for m in macros if m.get("id") != "tsb_dash_m1"]
+        if not any(m.get("id") == "builtin_wallhop" for m in macros):
+            macros.insert(0, json.loads(json.dumps(DEFAULT_CONFIG["automation"]["macros"][0])))
+        cfg["automation"]["macros"] = macros
+        if cfg["automation"]["autoclicker"].get("trigger_key") == "F5" and not cfg["automation"]["autoclicker"].get("enabled"):
+            cfg["automation"]["autoclicker"]["trigger_key"] = ""
+        # Remove old hardcoded Discord dummy Client ID if absent
+        if not cfg.get("discord_rpc", {}).get("client_id"):
+            cfg["discord_rpc"]["client_id"] = ""
+        return changed
+
     def _load(self) -> dict:
         if self.config_path.exists():
             try:
                 with open(self.config_path, "r", encoding="utf-8") as f:
                     loaded = json.load(f)
-                return self._deep_merge(DEFAULT_CONFIG, loaded)
+                merged = self._deep_merge(DEFAULT_CONFIG, loaded)
+                if self._migrate_v3_to_v4(merged):
+                    self.data = merged
+                    self.save(merged)
+                return merged
             except Exception:
                 pass
         cfg = json.loads(json.dumps(DEFAULT_CONFIG))
@@ -224,7 +289,7 @@ class ConfigManager:
     def export_ssstrap(self, target_path: str) -> dict:
         bundle = {
             "format": "SupSpeedyStrapBundle",
-            "schema_version": 3,
+            "schema_version": 4,
             "app_version": APP_VERSION,
             "config": self.data,
         }

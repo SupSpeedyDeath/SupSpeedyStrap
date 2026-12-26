@@ -8,13 +8,30 @@ VK_MAP = {
     "F5": 0x74, "F6": 0x75, "F7": 0x76, "F8": 0x77,
     "F9": 0x78, "F10": 0x79, "F11": 0x7A, "F12": 0x7B,
     "INSERT": 0x2D, "HOME": 0x24, "END": 0x23, "DELETE": 0x2E,
-    "SPACE": 0x20, "SHIFT": 0x10, "CTRL": 0x11, "ALT": 0x12,
-    "TAB": 0x09, "ENTER": 0x0D, "ESC": 0x1B,
-    "LMB": 0x01, "RMB": 0x02, "MMB": 0x04,
-    "XBUTTON1": 0x05, "XBUTTON2": 0x06,
+    "PAGEUP": 0x21, "PAGEDOWN": 0x22, "PGUP": 0x21, "PGDN": 0x22,
+    "SPACE": 0x20, "SHIFT": 0x10, "CTRL": 0x11, "CONTROL": 0x11, "ALT": 0x12,
+    "TAB": 0x09, "ENTER": 0x0D, "ESC": 0x1B, "ESCAPE": 0x1B, "BACKSPACE": 0x08,
+    "CAPSLOCK": 0x14, "PAUSE": 0x13, "PRINTSCREEN": 0x2C,
+    "UP": 0x26, "DOWN": 0x28, "LEFT": 0x25, "RIGHT": 0x27,
+    "ARROWUP": 0x26, "ARROWDOWN": 0x28, "ARROWLEFT": 0x25, "ARROWRIGHT": 0x27,
+    "LMB": 0x01, "RMB": 0x02, "MMB": 0x04, "MOUSE3": 0x04,
+    "XBUTTON1": 0x05, "MOUSE4": 0x05, "XBUTTON2": 0x06, "MOUSE5": 0x06,
+    "NUM0": 0x60, "NUM1": 0x61, "NUM2": 0x62, "NUM3": 0x63, "NUM4": 0x64,
+    "NUM5": 0x65, "NUM6": 0x66, "NUM7": 0x67, "NUM8": 0x68, "NUM9": 0x69,
+    "NUMPAD0": 0x60, "NUMPAD1": 0x61, "NUMPAD2": 0x62, "NUMPAD3": 0x63, "NUMPAD4": 0x64,
+    "NUMPAD5": 0x65, "NUMPAD6": 0x66, "NUMPAD7": 0x67, "NUMPAD8": 0x68, "NUMPAD9": 0x69,
+    "NUMPADMULTIPLY": 0x6A, "NUMPADADD": 0x6B, "NUMPADSUBTRACT": 0x6D,
+    "NUMPADDECIMAL": 0x6E, "NUMPADDIVIDE": 0x6F,
+    "MINUS": 0xBD, "EQUAL": 0xBB, "BRACKETLEFT": 0xDB, "BRACKETRIGHT": 0xDD,
+    "BACKSLASH": 0xDC, "SEMICOLON": 0xBA, "QUOTE": 0xDE, "COMMA": 0xBC,
+    "PERIOD": 0xBE, "SLASH": 0xBF, "BACKQUOTE": 0xC0, "`": 0xC0,
+    "-": 0xBD, "=": 0xBB, "[": 0xDB, "]": 0xDD, "\\": 0xDC, ";": 0xBA, "'": 0xDE,
+    ",": 0xBC, ".": 0xBE, "/": 0xBF,
 }
 for _c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789":
     VK_MAP[_c] = ord(_c)
+
+MOD_VKS = {"CTRL": 0x11, "CONTROL": 0x11, "SHIFT": 0x10, "ALT": 0x12}
 
 
 class RustCoreBridge:
@@ -81,6 +98,12 @@ class RustCoreBridge:
                     if hasattr(dll, "ss_send_mouse_btn"):
                         dll.ss_send_mouse_btn.argtypes = [ctypes.c_int32, ctypes.c_int32]
                         dll.ss_send_mouse_btn.restype = ctypes.c_int32
+                    if hasattr(dll, "ss_send_mouse_move"):
+                        dll.ss_send_mouse_move.argtypes = [ctypes.c_int32, ctypes.c_int32]
+                        dll.ss_send_mouse_move.restype = ctypes.c_int32
+                    if hasattr(dll, "ss_icmp_ping_ipv4"):
+                        dll.ss_icmp_ping_ipv4.argtypes = [ctypes.c_uint8, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_uint32]
+                        dll.ss_icmp_ping_ipv4.restype = ctypes.c_int32
                     if hasattr(dll, "ss_get_screen_size"):
                         dll.ss_get_screen_size.argtypes = [ctypes.POINTER(ctypes.c_int32), ctypes.POINTER(ctypes.c_int32)]
                         dll.ss_get_screen_size.restype = ctypes.c_int32
@@ -139,19 +162,81 @@ class RustCoreBridge:
     def send_safe_afk_pulse(self) -> bool:
         return bool(self._dll.ss_send_safe_afk_pulse()) if self._dll else False
 
+    def send_mouse_move(self, dx: int, dy: int = 0) -> bool:
+        if self._dll and hasattr(self._dll, "ss_send_mouse_move"):
+            return bool(self._dll.ss_send_mouse_move(int(dx), int(dy)))
+        if os.name == "nt":
+            try:
+                ctypes.windll.user32.mouse_event(0x0001, int(dx), int(dy), 0, 0)
+                return True
+            except Exception:
+                pass
+        return False
+
     def send_key(self, key_name: str, is_up: bool = False) -> bool:
         vk = VK_MAP.get(str(key_name).upper(), 0)
         if not vk:
             return False
         if self._dll and hasattr(self._dll, "ss_send_key_vk"):
             return bool(self._dll.ss_send_key_vk(vk, 1 if is_up else 0))
+        if os.name == "nt":
+            try:
+                ctypes.windll.user32.keybd_event(vk, 0, 0x0002 if is_up else 0, 0)
+                return True
+            except Exception:
+                pass
         return False
 
     def send_mouse_btn(self, button: str = "lmb", is_up: bool = False) -> bool:
-        btn = 0 if str(button).lower() == "lmb" else 1
+        b = str(button).lower()
+        btn = 0 if b == "lmb" else (1 if b == "rmb" else 2)
         if self._dll and hasattr(self._dll, "ss_send_mouse_btn"):
             return bool(self._dll.ss_send_mouse_btn(btn, 1 if is_up else 0))
+        if os.name == "nt":
+            try:
+                flag = {(0, False): 2, (0, True): 4, (1, False): 8, (1, True): 16, (2, False): 32, (2, True): 64}[(btn, is_up)]
+                ctypes.windll.user32.mouse_event(flag, 0, 0, 0, 0)
+                return True
+            except Exception:
+                pass
         return False
+
+    def icmp_ping_ip(self, ip_str: str, timeout_ms: int = 1200) -> int:
+        """Native Win32 ICMP ping to IPv4 string. Returns RTT ms or -1."""
+        if not ip_str or os.name != "nt":
+            return -1
+        parts = ip_str.strip().split(".")
+        if len(parts) != 4:
+            return -1
+        try:
+            octets = [int(p) for p in parts]
+            if any(o < 0 or o > 255 for o in octets):
+                return -1
+        except Exception:
+            return -1
+
+        if self._dll and hasattr(self._dll, "ss_icmp_ping_ipv4"):
+            return int(self._dll.ss_icmp_ping_ipv4(octets[0], octets[1], octets[2], octets[3], int(timeout_ms)))
+
+        # Pure ctypes iphlpapi fallback
+        try:
+            iphlp = ctypes.windll.iphlpapi
+            iphlp.IcmpCreateFile.restype = ctypes.c_void_p
+            h = iphlp.IcmpCreateFile()
+            if not h or h == -1:
+                return -1
+            dest = octets[0] | (octets[1] << 8) | (octets[2] << 16) | (octets[3] << 24)
+            req = b"SupSpeedyStrap16"
+            rep = ctypes.create_string_buffer(128)
+            cnt = iphlp.IcmpSendEcho(ctypes.c_void_p(h), ctypes.c_uint32(dest), req, len(req), None, rep, 128, int(timeout_ms))
+            iphlp.IcmpCloseHandle(ctypes.c_void_p(h))
+            if cnt == 0:
+                return -1
+            import struct
+            _addr, status, rtt = struct.unpack_from("<III", rep.raw, 0)
+            return int(rtt) if status == 0 else -1
+        except Exception:
+            return -1
 
     def trim_process_ram(self, pid: int) -> bool:
         if self._dll:
@@ -170,6 +255,8 @@ class RustCoreBridge:
         return False
 
     def is_key_down(self, vk: int) -> bool:
+        if not vk:
+            return False
         if self._dll:
             return bool(self._dll.ss_is_key_down(int(vk)))
         if os.name == "nt":
@@ -177,9 +264,47 @@ class RustCoreBridge:
             except Exception: return False
         return False
 
-    def is_hotkey_down(self, key_name: str) -> bool:
-        vk = VK_MAP.get(str(key_name).upper(), 0)
-        return self.is_key_down(vk) if vk else False
+    def is_hotkey_down(self, combo_str: str) -> bool:
+        """
+        Supports single keys ("F6", "Z", "MOUSE4", "NUM1") AND combinations ("CTRL+SHIFT+H", "ALT+F4").
+        Also ensures unwanted modifiers are NOT held when triggering a single non-modifier key combo.
+        """
+        raw = (combo_str or "").strip().upper()
+        if not raw:
+            return False
+        tokens = [t.strip() for t in raw.split("+") if t.strip()]
+        if not tokens:
+            return False
+
+        req_mods = set()
+        main_vks = []
+        for tok in tokens:
+            if tok in MOD_VKS and len(tokens) > 1:
+                req_mods.add(MOD_VKS[tok])
+            else:
+                vk = VK_MAP.get(tok, 0)
+                if not vk:
+                    return False
+                main_vks.append(vk)
+
+        if not main_vks:
+            return False
+
+        # All required modifiers & main keys must be down
+        for mvk in req_mods:
+            if not self.is_key_down(mvk):
+                return False
+        for vk in main_vks:
+            if not self.is_key_down(vk):
+                return False
+
+        # If combo specifies modifiers, ensure extra modifiers aren't accidentally held
+        if req_mods:
+            for mvk in (0x10, 0x11, 0x12):
+                if mvk not in req_mods and mvk not in main_vks and self.is_key_down(mvk):
+                    return False
+
+        return True
 
     def poll_keystrokes(self) -> int:
         if self._dll and hasattr(self._dll, "ss_poll_keystrokes"):

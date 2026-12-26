@@ -1,17 +1,26 @@
-import os, time, ctypes, threading
+import os
+import time
+import ctypes
+import threading
+
 
 def enumerate_roblox_windows() -> list:
-    if os.name != "nt": return []
+    if os.name != "nt":
+        return []
     u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
     found = []
     WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_ssize_t, ctypes.c_ssize_t)
+
     def cb(hwnd, _lp):
-        if not u32.IsWindowVisible(hwnd): return True
+        if not u32.IsWindowVisible(hwnd):
+            return True
         pid = ctypes.c_uint32(0)
         u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        if not pid.value: return True
+        if not pid.value:
+            return True
         hproc = k32.OpenProcess(0x1000, False, pid.value)
-        if not hproc: return True
+        if not hproc:
+            return True
         try:
             buf, sz = ctypes.create_unicode_buffer(512), ctypes.c_uint32(512)
             if k32.QueryFullProcessImageNameW(hproc, 0, buf, ctypes.byref(sz)):
@@ -20,12 +29,15 @@ def enumerate_roblox_windows() -> list:
         finally:
             k32.CloseHandle(hproc)
         return True
+
     u32.EnumWindows(WNDENUMPROC(cb), 0)
     return found
 
+
 def arrange_roblox_grid(layout: str, rust) -> dict:
     wins = enumerate_roblox_windows()
-    if not wins: return {"ok": False, "error": "Открытых окон Roblox не найдено.", "count": 0}
+    if not wins:
+        return {"ok": False, "error": "Открытых окон Roblox не найдено.", "count": 0}
     sw, sh = rust.get_screen_size()
     work_h = max(400, sh - 44)
     n, rects = len(wins), []
@@ -52,10 +64,13 @@ def arrange_roblox_grid(layout: str, rust) -> dict:
         rust.move_window_exact(hwnd, x, y, w, h)
     return {"ok": True, "count": n, "layout": layout}
 
+
 def trim_background_roblox_ram(rust) -> int:
-    if os.name != "nt": return 0
+    if os.name != "nt":
+        return 0
     fg = int(ctypes.windll.user32.GetForegroundWindow())
     return sum(1 for hwnd, pid in enumerate_roblox_windows() if hwnd != fg and rust.trim_process_ram(pid))
+
 
 class MacroAndAfkRunner:
     def __init__(self, rust):
@@ -71,25 +86,37 @@ class MacroAndAfkRunner:
     def _run_macro_steps(self, macro_id: str, steps: list):
         try:
             for st in steps:
-                delay = max(10, min(5000, int(st.get("delay_ms", 40)))) / 1000.0
-                if st.get("type", "key") == "key":
+                t = st.get("type", "key")
+                delay = max(5, min(5000, int(st.get("delay_ms", 25)))) / 1000.0
+                if t == "key":
                     k = st.get("key", "")
                     if k:
-                        self.rust.send_key(k, False); time.sleep(0.025); self.rust.send_key(k, True)
-                elif st.get("type") == "mouse":
+                        self.rust.send_key(k, False)
+                        time.sleep(0.022)
+                        self.rust.send_key(k, True)
+                elif t == "mouse":
                     btn = st.get("button", "lmb")
-                    self.rust.send_mouse_btn(btn, False); time.sleep(0.02); self.rust.send_mouse_btn(btn, True)
+                    self.rust.send_mouse_btn(btn, False)
+                    time.sleep(0.018)
+                    self.rust.send_mouse_btn(btn, True)
+                elif t == "mouse_move":
+                    dx = int(st.get("dx", 0))
+                    dy = int(st.get("dy", 0))
+                    self.rust.send_mouse_move(dx, dy)
                 time.sleep(delay)
         finally:
             self._macro_running.discard(macro_id)
 
     def tick_fast(self, auto_cfg: dict, roblox_focused: bool):
-        if not roblox_focused: return
+        if not roblox_focused:
+            return
         ac = auto_cfg.get("autoclicker", {})
-        if ac.get("enabled"):
-            down = self.rust.is_hotkey_down(ac.get("trigger_key", "F5"))
+        trig_ac = (ac.get("trigger_key") or "").strip()
+        if ac.get("enabled") and trig_ac:
+            down = self.rust.is_hotkey_down(trig_ac)
             if ac.get("mode", "hold") == "toggle":
-                if down and not self._ac_prev_key: self._ac_toggled = not self._ac_toggled
+                if down and not self._ac_prev_key:
+                    self._ac_toggled = not self._ac_toggled
                 self._ac_prev_key = down
                 active = self._ac_toggled
             else:
@@ -100,16 +127,21 @@ class MacroAndAfkRunner:
                 if now - self._last_click_ts >= (1.0 / cps):
                     self._last_click_ts = now
                     btn = ac.get("button", "lmb")
-                    self.rust.send_mouse_btn(btn, False); self.rust.send_mouse_btn(btn, True)
+                    self.rust.send_mouse_btn(btn, False)
+                    self.rust.send_mouse_btn(btn, True)
 
         for m in auto_cfg.get("macros", []):
-            if not m.get("enabled"): continue
-            mid, trig = m.get("id", m.get("name", "m")), m.get("trigger_key", "")
-            if not trig: continue
+            if not m.get("enabled"):
+                continue
+            mid = m.get("id", m.get("name", "m"))
+            trig = (m.get("trigger_key") or "").strip()
+            if not trig:
+                continue
             down = self.rust.is_hotkey_down(trig)
             prev = self._macro_prev_keys.get(mid, False)
             self._macro_prev_keys[mid] = down
-            if ((down and not prev) if m.get("mode", "once") == "once" else down) and mid not in self._macro_running:
+            should_fire = (down and not prev) if m.get("mode", "once") == "once" else down
+            if should_fire and mid not in self._macro_running:
                 self._macro_running.add(mid)
                 threading.Thread(target=self._run_macro_steps, args=(mid, list(m.get("steps", []))), daemon=True).start()
 

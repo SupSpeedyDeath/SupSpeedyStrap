@@ -1,4 +1,6 @@
 let STATE = null;
+let ACTIVE_RECORDER = null; // { btn, onSave }
+let NEW_MACRO_BIND = "";
 
 const THEMES = [
   { id: "auto", name: "Auto (System)", grad: "linear-gradient(135deg,#0f172a 50%,#eef2f9 50%)" },
@@ -22,12 +24,17 @@ const SPLASH_STYLES = [
   { id: "custom", name: "Свой баннер (GIF/Фото)", bg: "linear-gradient(135deg,#a855f7,#f43f5e)" },
 ];
 
-const HOTKEY_LABELS = [
-  ["toggle_hud", "Мини-HUD"], ["toggle_keystrokes", "Keystrokes"], ["toggle_music", "Музыка"],
-  ["toggle_crosshair", "Прицел"], ["cycle_shader", "Шейдер"], ["toggle_ghost", "Призрак / Ресайз"],
-  ["translate_out", "Чат RU → EN"], ["translate_ocr", "OCR Чат EN → RU"], ["quick_rejoin", "Быстрый Реджойн"],
+const HOTKEY_DEFS = [
+  ["toggle_hud", "📊 Мини-HUD (Вкл / Выкл)", "Показывает или прячет капсулу FPS / ms / Таймер"],
+  ["toggle_keystrokes", "⌨️ Keystrokes (Вкл / Выкл)", "Показывает или прячет наклонные клавиши"],
+  ["toggle_music", "🎵 Музыкальный плеер (Вкл / Выкл)", "Показывает или прячет оверлей плеера AuraHUD"],
+  ["toggle_crosshair", "🎯 Прицел (Вкл / Выкл)", "Показывает или прячет кастомный прицел по центру"],
+  ["cycle_shader", "🌈 Переключить Шейдер (Post-FX)", "Листает пресеты цветокора прямо в игре"],
+  ["toggle_ghost", "👻 Режим призрака (Клики сквозь)", "Блокирует/разблокирует перетаскивание оверлеев"],
+  ["translate_out", "💬 Перевод своего чата (RU → EN)", "Выделяет текст в чате, переводит со сленгом и вставляет"],
+  ["translate_ocr", "👁️ Перевод чужого чата (OCR EN → RU)", "Сканирует область чата через Windows OCR и выводит перевод"],
+  ["quick_rejoin", "🔄 Быстрый Реджойн", "Мгновенно перезаходит на текущий сервер"],
 ];
-const HK_OPTIONS = ["", "F1","F2","F3","F4","F5","F6","F7","F8","F9","F10","F11","F12","INSERT","HOME","END"];
 
 function toast(msg, type = "ok") {
   const box = document.getElementById("toastContainer");
@@ -40,6 +47,120 @@ function toast(msg, type = "ok") {
 function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c])); }
 function listOrEmpty(arr) { return Array.isArray(arr) ? arr : []; }
 function getLangCode() { const p = STATE?.config?.ui?.language || "auto"; return p === "auto" ? (STATE?.system_language || "ru") : p; }
+
+// =========================================================
+// UNIVERSAL LIVE KEY / COMBO RECORDER (ANY KEY + MOUSE4/5 + CTRL/ALT/SHIFT COMBOS)
+// =========================================================
+function normalizeEventKey(e) {
+  const code = e.code || "";
+  if (code.startsWith("Key") && code.length === 4) return code.slice(3).toUpperCase();
+  if (code.startsWith("Digit") && code.length === 6) return code.slice(5);
+  if (code.startsWith("Numpad")) return code.toUpperCase();
+  if (/^F([1-9]|1[0-2])$/.test(code)) return code;
+  const map = {
+    Space: "SPACE", Tab: "TAB", Enter: "ENTER", Backspace: "BACKSPACE",
+    Insert: "INSERT", Delete: "DELETE", Home: "HOME", End: "END",
+    PageUp: "PAGEUP", PageDown: "PAGEDOWN", CapsLock: "CAPSLOCK", Pause: "PAUSE",
+    ArrowUp: "UP", ArrowDown: "DOWN", ArrowLeft: "LEFT", ArrowRight: "RIGHT",
+    Minus: "MINUS", Equal: "EQUAL", BracketLeft: "BRACKETLEFT", BracketRight: "BRACKETRIGHT",
+    Backslash: "BACKSLASH", Semicolon: "SEMICOLON", Quote: "QUOTE",
+    Comma: "COMMA", Period: "PERIOD", Slash: "SLASH", Backquote: "BACKQUOTE",
+  };
+  if (map[code]) return map[code];
+  const k = (e.key || "").toUpperCase();
+  if (k.length === 1 && /[A-Z0-9]/.test(k)) return k;
+  return "";
+}
+
+function stopRecording(cancel = false) {
+  if (!ACTIVE_RECORDER) return;
+  const rec = ACTIVE_RECORDER;
+  ACTIVE_RECORDER = null;
+  rec.btn.classList.remove("recording");
+  if (cancel) rec.onCancel && rec.onCancel();
+}
+
+function startRecording(btn, currentVal, onSave) {
+  if (ACTIVE_RECORDER) {
+    const same = ACTIVE_RECORDER.btn === btn;
+    stopRecording(true);
+    if (same) return;
+  }
+  btn.classList.add("recording");
+  btn.classList.remove("empty");
+  btn.textContent = "Жми клавишу / комбо...";
+  ACTIVE_RECORDER = {
+    btn,
+    onSave,
+    onCancel: () => setBindBtnLabel(btn, currentVal),
+  };
+}
+
+function setBindBtnLabel(btn, val) {
+  const v = (val || "").trim();
+  btn.textContent = v || "Не назначено";
+  btn.classList.toggle("empty", !v);
+}
+
+// Global Keydown Listener: handles BOTH Keybind Recording AND F11 Fullscreen (Item 5)!
+window.addEventListener("keydown", (e) => {
+  if (ACTIVE_RECORDER) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.code === "Escape") {
+      stopRecording(true);
+      return;
+    }
+    // Wait until a non-modifier main key is pressed (so user can build Ctrl+Shift+H)
+    if (["ControlLeft","ControlRight","ShiftLeft","ShiftRight","AltLeft","AltRight","MetaLeft","MetaRight"].includes(e.code)) {
+      const mods = [];
+      if (e.ctrlKey) mods.push("CTRL");
+      if (e.shiftKey) mods.push("SHIFT");
+      if (e.altKey) mods.push("ALT");
+      ACTIVE_RECORDER.btn.textContent = mods.join("+") + "+...";
+      return;
+    }
+    const mainKey = normalizeEventKey(e);
+    if (!mainKey) return;
+    const parts = [];
+    if (e.ctrlKey) parts.push("CTRL");
+    if (e.shiftKey) parts.push("SHIFT");
+    if (e.altKey) parts.push("ALT");
+    parts.push(mainKey);
+    const combo = parts.join("+");
+    const rec = ACTIVE_RECORDER;
+    stopRecording(false);
+    setBindBtnLabel(rec.btn, combo);
+    rec.onSave(combo);
+    return;
+  }
+
+  // Stage 4 Item 5: F11 toggles Fullscreen on Settings Window!
+  if (e.key === "F11" || e.code === "F11") {
+    e.preventDefault();
+    pywebview.api.toggle_fullscreen();
+  }
+}, true);
+
+// Capture side mouse buttons (Mouse3/Mouse4/Mouse5) when recording a bind!
+window.addEventListener("mousedown", (e) => {
+  if (!ACTIVE_RECORDER) return;
+  if (e.button === 0 || e.button === 2) return; // Allow normal left/right clicks outside
+  e.preventDefault();
+  e.stopPropagation();
+  const mouseName = e.button === 1 ? "MOUSE3" : (e.button === 3 ? "MOUSE4" : (e.button === 4 ? "MOUSE5" : ""));
+  if (!mouseName) return;
+  const parts = [];
+  if (e.ctrlKey) parts.push("CTRL");
+  if (e.shiftKey) parts.push("SHIFT");
+  if (e.altKey) parts.push("ALT");
+  parts.push(mouseName);
+  const combo = parts.join("+");
+  const rec = ACTIVE_RECORDER;
+  stopRecording(false);
+  setBindBtnLabel(rec.btn, combo);
+  rec.onSave(combo);
+}, true);
 
 function applyI18n() {
   const dict = window.I18N[getLangCode()] || window.I18N.en;
@@ -83,6 +204,37 @@ function drawCrosshairPreview() {
     if (out) { ctx.strokeStyle = "#000"; ctx.lineWidth = th + 2; ctx.beginPath(); ctx.arc(mid, mid, Math.max(4, sz), 0, Math.PI * 2); ctx.stroke(); }
     ctx.strokeStyle = col; ctx.lineWidth = th; ctx.beginPath(); ctx.arc(mid, mid, Math.max(4, sz), 0, Math.PI * 2); ctx.stroke();
   }
+}
+
+function renderHotkeysTab() {
+  const list = document.getElementById("hotkeysRecorderList");
+  list.innerHTML = "";
+  const hk = STATE.config.hotkeys || {};
+  HOTKEY_DEFS.forEach(([key, title, desc]) => {
+    const val = hk[key] || "";
+    const row = document.createElement("div");
+    row.className = "bind-row";
+    row.innerHTML = `
+      <div><strong>${esc(title)}</strong><div class="card-desc">${esc(desc)}</div></div>
+      <div class="bind-controls">
+        <button class="bind-btn ${val ? "" : "empty"}">${esc(val || "Не назначено")}</button>
+        <button class="bind-clear" title="Очистить бинд">✕</button>
+      </div>`;
+    const btn = row.querySelector(".bind-btn");
+    const clr = row.querySelector(".bind-clear");
+    btn.onclick = () => startRecording(btn, STATE.config.hotkeys[key] || "", async (combo) => {
+      STATE.config.hotkeys[key] = combo;
+      await pywebview.api.update_hotkeys({ [key]: combo });
+      toast(`${title}: ${combo}`);
+    });
+    clr.onclick = async () => {
+      STATE.config.hotkeys[key] = "";
+      setBindBtnLabel(btn, "");
+      await pywebview.api.update_hotkeys({ [key]: "" });
+      toast(`Бинд очищен`);
+    };
+    list.appendChild(row);
+  });
 }
 
 function renderStaticGrids() {
@@ -145,32 +297,96 @@ function renderStaticGrids() {
     b.onclick = async () => { const r = await pywebview.api.apply_mod_item("font", f.id); if (r.ok) { STATE.config.mods = r.mods; syncUI(); toast(`Шрифт: ${f.name}`); } else toast(r.error || "Ошибка", "err"); };
     fntBox.appendChild(b);
   });
-
-  const hkGrid = document.getElementById("hotkeysGrid"); hkGrid.innerHTML = "";
-  HOTKEY_LABELS.forEach(([key, label]) => {
-    const item = document.createElement("div"); item.className = "hk-item";
-    item.innerHTML = `<span>${label}</span><select data-hk="${key}">${HK_OPTIONS.map((o) => `<option value="${o}">${o || "Выкл"}</option>`).join("")}</select>`;
-    hkGrid.appendChild(item);
-    item.querySelector("select").onchange = async (e) => { STATE.config.hotkeys[key] = e.target.value; await pywebview.api.update_hotkeys({ [key]: e.target.value }); toast(`Хоткей ${label}: ${e.target.value || "Выкл"}`); };
-  });
 }
 
-function renderStage3DynamicLists() {
+function renderDynamicLists() {
+  // 1. Macros list (Built-in Wallhop + custom macros, all with live key/combo recorder!)
   const mBox = document.getElementById("macrosList"); mBox.innerHTML = "";
   const macros = listOrEmpty(STATE.config.automation?.macros);
   if (!macros.length) mBox.innerHTML = `<p class="card-desc">Пока нет макросов — добавь свой ниже.</p>`;
   macros.forEach((m, idx) => {
-    const stepsTxt = (m.steps || []).map((s) => `${s.type === "mouse" ? s.button.toUpperCase() : s.key}(${s.delay_ms}ms)`).join(" → ");
+    const isWallhop = m.id === "builtin_wallhop";
+    const stepsTxt = (m.steps || []).map((s) => {
+      if (s.type === "mouse") return `${s.button.toUpperCase()}(${s.delay_ms}ms)`;
+      if (s.type === "mouse_move") return `FLICK(${s.dx}px,${s.delay_ms}ms)`;
+      return `${s.key}(${s.delay_ms}ms)`;
+    }).join(" → ");
     const row = document.createElement("div"); row.className = "macro-card";
-    row.innerHTML = `<div><strong>${esc(m.name)}</strong> <span class="pill-tag">${esc(m.trigger_key)}</span><div class="card-desc">${esc(stepsTxt)}</div></div>
-      <div style="display:flex; gap:10px; align-items:center;"><label class="switch"><input type="checkbox" data-mac-en="${idx}" ${m.enabled ? "checked" : ""} /><span class="slider"></span></label><button class="btn btn-danger" data-mac-del="${idx}" style="padding:5px 10px;">✕</button></div>`;
+    row.style.flexWrap = "wrap";
+    const extraWallhop = isWallhop ? `
+      <div style="display:flex;gap:8px;align-items:center;margin-top:6px;">
+        <span class="card-desc">Флик (px):</span>
+        <input type="number" data-wh-dx="${idx}" value="${m.flick_dx || 420}" min="50" max="2000" style="width:74px;padding:4px 7px;" />
+        <span class="card-desc">Задержка (ms):</span>
+        <input type="number" data-wh-ms="${idx}" value="${m.flick_delay_ms || 22}" min="5" max="200" style="width:66px;padding:4px 7px;" />
+      </div>` : "";
+    row.innerHTML = `
+      <div style="flex:1;min-width:200px;">
+        <strong>${esc(m.name)}</strong> ${isWallhop ? '<span class="pill-tag">По умолчанию</span>' : ""}
+        <div class="card-desc">${esc(stepsTxt)}</div>
+        ${extraWallhop}
+      </div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <div class="bind-controls">
+          <button class="bind-btn ${m.trigger_key ? "" : "empty"}" data-mac-bind="${idx}" style="min-width:120px;">${esc(m.trigger_key || "Не назначено")}</button>
+          <button class="bind-clear" data-mac-clr="${idx}" title="Очистить">✕</button>
+        </div>
+        <label class="switch"><input type="checkbox" data-mac-en="${idx}" ${m.enabled ? "checked" : ""} /><span class="slider"></span></label>
+        ${isWallhop ? "" : `<button class="btn btn-danger" data-mac-del="${idx}" style="padding:5px 10px;">✕</button>`}
+      </div>`;
     mBox.appendChild(row);
   });
-  mBox.querySelectorAll("input[data-mac-en]").forEach((inp) => { inp.onchange = async () => { macros[Number(inp.dataset.macEn)].enabled = inp.checked; await pywebview.api.save_macros_list(macros); toast(inp.checked ? "Макрос активен ⚡" : "Макрос выключен"); }; });
-  mBox.querySelectorAll("button[data-mac-del]").forEach((btn) => { btn.onclick = async () => { macros.splice(Number(btn.dataset.macDel), 1); await pywebview.api.save_macros_list(macros); renderStage3DynamicLists(); }; });
 
+  mBox.querySelectorAll("[data-mac-bind]").forEach((btn) => {
+    const i = Number(btn.dataset.macBind);
+    btn.onclick = () => startRecording(btn, macros[i].trigger_key || "", async (combo) => {
+      macros[i].trigger_key = combo;
+      await pywebview.api.save_macros_list(macros);
+      toast(`Бинд «${macros[i].name}»: ${combo}`);
+    });
+  });
+  mBox.querySelectorAll("[data-mac-clr]").forEach((clr) => {
+    const i = Number(clr.dataset.macClr);
+    clr.onclick = async () => {
+      macros[i].trigger_key = "";
+      await pywebview.api.save_macros_list(macros);
+      renderDynamicLists();
+    };
+  });
+  mBox.querySelectorAll("[data-wh-dx], [data-wh-ms]").forEach((inp) => {
+    inp.onchange = async () => {
+      const i = Number(inp.dataset.whDx ?? inp.dataset.whMs);
+      const dx = Math.max(50, Math.min(2000, parseInt(mBox.querySelector(`[data-wh-dx="${i}"]`).value, 10) || 420));
+      const ms = Math.max(5, Math.min(200, parseInt(mBox.querySelector(`[data-wh-ms="${i}"]`).value, 10) || 22));
+      macros[i].flick_dx = dx;
+      macros[i].flick_delay_ms = ms;
+      macros[i].steps = [
+        { type: "mouse_move", dx: dx, dy: 0, delay_ms: Math.max(8, ms - 4) },
+        { type: "key", key: "SPACE", delay_ms: ms },
+        { type: "mouse_move", dx: -dx, dy: 0, delay_ms: ms },
+      ];
+      await pywebview.api.save_macros_list(macros);
+      renderDynamicLists();
+      toast(`Wallhop обновлён: ${dx}px / ${ms}ms`);
+    };
+  });
+  mBox.querySelectorAll("input[data-mac-en]").forEach((inp) => {
+    inp.onchange = async () => {
+      macros[Number(inp.dataset.macEn)].enabled = inp.checked;
+      const r = await pywebview.api.save_macros_list(macros);
+      if (r.overlay_running !== undefined) STATE.overlay_running = r.overlay_running;
+      toast(inp.checked ? "Макрос активен ⚡" : "Макрос выключен");
+    };
+  });
+  mBox.querySelectorAll("button[data-mac-del]").forEach((btn) => {
+    btn.onclick = async () => { macros.splice(Number(btn.dataset.macDel), 1); await pywebview.api.save_macros_list(macros); renderDynamicLists(); };
+  });
+
+  // 2. Favorite games
   const favBox = document.getElementById("favGamesList"); favBox.innerHTML = "";
-  listOrEmpty(STATE.config.quick_hub?.favorites).forEach((f) => {
+  const favs = listOrEmpty(STATE.config.quick_hub?.favorites);
+  if (!favs.length) favBox.innerHTML = `<p class="card-desc">Список пуст. Добавь любой PlaceId игры выше для запуска в 1 клик.</p>`;
+  favs.forEach((f) => {
     const card = document.createElement("div"); card.className = "fav-card";
     card.innerHTML = `<div class="fav-left">${f.icon ? `<img class="fav-icon" src="${esc(f.icon)}" alt=""/>` : `<div class="fav-icon">🎮</div>`}<div style="min-width:0;"><strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(f.name)}</strong><div class="card-desc">${esc(f.note || ("PlaceId: " + f.place_id))}</div></div></div>
       <div style="display:flex; gap:6px; flex-shrink:0;"><button class="btn btn-primary" data-play-pid="${f.place_id}" style="padding:6px 12px;">▶</button><button class="btn" data-sc-pid="${f.place_id}" data-sc-name="${esc(f.name)}" title="Ярлык на рабочий стол" style="padding:6px 9px;">🖥️</button><button class="btn btn-danger" data-del-fav="${f.place_id}" style="padding:6px 9px;">✕</button></div>`;
@@ -178,17 +394,20 @@ function renderStage3DynamicLists() {
   });
   favBox.querySelectorAll("[data-play-pid]").forEach((b) => { b.onclick = async () => { const r = await pywebview.api.launch_place(Number(b.dataset.playPid), ""); toast(r.ok ? "Запускаем плейс! 🚀" : (r.error || "Ошибка"), r.ok ? "ok" : "err"); }; });
   favBox.querySelectorAll("[data-sc-pid]").forEach((b) => { b.onclick = async () => { const r = await pywebview.api.create_game_shortcut(b.dataset.scName, Number(b.dataset.scPid)); toast(r.ok ? "Ярлык создан на рабочем столе! 🖥️" : (r.error || "Ошибка"), r.ok ? "ok" : "err"); }; });
-  favBox.querySelectorAll("[data-del-fav]").forEach((b) => { b.onclick = async () => { const r = await pywebview.api.remove_favorite_game(Number(b.dataset.delFav)); if (r.ok) { STATE.config.quick_hub.favorites = r.favorites; renderStage3DynamicLists(); } }; });
+  favBox.querySelectorAll("[data-del-fav]").forEach((b) => { b.onclick = async () => { const r = await pywebview.api.remove_favorite_game(Number(b.dataset.delFav)); if (r.ok) { STATE.config.quick_hub.favorites = r.favorites; renderDynamicLists(); } }; });
 
+  // 3. Per-Game Profiles
   const pBox = document.getElementById("gameProfilesList"); pBox.innerHTML = "";
   const profs = listOrEmpty(STATE.config.quick_hub?.game_profiles);
+  if (!profs.length) pBox.innerHTML = `<p class="card-desc">Пока нет авто-профилей под игры.</p>`;
   profs.forEach((p, idx) => {
     const row = document.createElement("div"); row.className = "server-row";
     row.innerHTML = `<span><strong>${esc(p.name)}</strong> <span class="card-desc">(${p.place_id}) • FF:${esc(p.fastflags_preset)} • FX:${esc(p.shader_preset)}</span></span><button class="btn btn-danger" data-del-prof="${idx}" style="padding:4px 8px;font-size:11px;">✕</button>`;
     pBox.appendChild(row);
   });
-  pBox.querySelectorAll("[data-del-prof]").forEach((b) => { b.onclick = async () => { profs.splice(Number(b.dataset.delProf), 1); await pywebview.api.save_hub_list("game_profiles", profs); renderStage3DynamicLists(); }; });
+  pBox.querySelectorAll("[data-del-prof]").forEach((b) => { b.onclick = async () => { profs.splice(Number(b.dataset.delProf), 1); await pywebview.api.save_hub_list("game_profiles", profs); renderDynamicLists(); }; });
 
+  // 4. VIP & Alts
   const vBox = document.getElementById("vipList"); vBox.innerHTML = "";
   const vips = listOrEmpty(STATE.config.quick_hub?.vip_servers);
   if (!vips.length) vBox.innerHTML = `<p class="card-desc">Сохраняй сюда ссылки на VIP-сервера для входа в 1 клик.</p>`;
@@ -198,7 +417,7 @@ function renderStage3DynamicLists() {
     vBox.appendChild(row);
   });
   vBox.querySelectorAll("[data-open-vip]").forEach((b) => { b.onclick = () => pywebview.api.open_url(b.dataset.openVip); });
-  vBox.querySelectorAll("[data-del-vip]").forEach((b) => { b.onclick = async () => { vips.splice(Number(b.dataset.delVip), 1); await pywebview.api.save_hub_list("vip_servers", vips); renderStage3DynamicLists(); }; });
+  vBox.querySelectorAll("[data-del-vip]").forEach((b) => { b.onclick = async () => { vips.splice(Number(b.dataset.delVip), 1); await pywebview.api.save_hub_list("vip_servers", vips); renderDynamicLists(); }; });
 
   const aBox = document.getElementById("altsList"); aBox.innerHTML = "";
   const alts = listOrEmpty(STATE.config.quick_hub?.alts);
@@ -208,14 +427,22 @@ function renderStage3DynamicLists() {
     aBox.appendChild(row);
   });
   aBox.querySelectorAll("[data-insp-alt]").forEach((b) => { b.onclick = () => { document.getElementById("inSkinQuery").value = b.dataset.inspAlt; document.getElementById("btnInspectSkin").click(); }; });
-  aBox.querySelectorAll("[data-del-alt]").forEach((b) => { b.onclick = async () => { alts.splice(Number(b.dataset.delAlt), 1); await pywebview.api.save_hub_list("alts", alts); renderStage3DynamicLists(); }; });
+  aBox.querySelectorAll("[data-del-alt]").forEach((b) => { b.onclick = async () => { alts.splice(Number(b.dataset.delAlt), 1); await pywebview.api.save_hub_list("alts", alts); renderDynamicLists(); }; });
+}
+
+function renderRpcStatus(st) {
+  const box = document.getElementById("rpcStatusBox");
+  const txt = document.getElementById("rpcStatusText");
+  const s = st || {};
+  box.className = "rpc-status-box " + (s.connected ? "ok" : (s.code === "no_client_id" || s.code === "waiting" ? "warn" : (s.code === "idle" ? "" : "err")));
+  txt.textContent = (s.connected ? "🟢 " : (s.code === "idle" ? "⚪ " : (s.code === "no_client_id" || s.code === "waiting" ? "🟡 " : "🔴 "))) + (s.message || "Отключено");
 }
 
 function renderLiveServerCard(srv) {
   const s = srv || {}, inGame = !!s.in_game;
   document.getElementById("stLiveRegion").textContent = inGame ? `${s.region_label} (${s.game_name || s.place_id})` : "Не в игре";
   document.getElementById("netGameName").textContent = inGame ? (s.game_name || `Place ${s.place_id}`) : "Не в игре";
-  document.getElementById("netRegion").textContent = inGame ? (s.region_label || "—") : "—";
+  document.getElementById("netRegion").textContent = inGame ? (s.full_location || s.region_label || "—") : "—";
   document.getElementById("netPlaceIp").textContent = inGame ? `${s.place_id} • ${s.server_ip || "?"}` : "—";
 }
 
@@ -248,14 +475,15 @@ function renderFastFlagsCatalog(filter = "") {
 
 function syncUI() {
   const cfg = STATE.config;
-  document.getElementById("rustCoreText").textContent = STATE.rust.native_rust ? "🦀 Rust Core v3.0" : "🐍 Python Core";
+  document.getElementById("rustCoreText").textContent = STATE.rust.native_rust ? "🦀 Rust Core v4.0" : "🐍 Python Core";
   document.getElementById("rustCoreDot").className = STATE.rust.native_rust ? "dot" : "dot warn";
   const ovRun = !!STATE.overlay_running;
-  document.getElementById("overlayCoreText").textContent = ovRun ? "📊 Оверлеи: Активны" : "📊 Оверлеи: Выкл";
+  document.getElementById("overlayCoreText").textContent = ovRun ? "📊 Трей / Оверлеи: ВКЛ" : "📊 Трей / Оверлеи: Выкл";
   document.getElementById("overlayCoreDot").className = ovRun ? "dot" : "dot warn";
-  document.getElementById("ovStatusBadge").textContent = ovRun ? "Работает (<20 МБ)" : "Остановлен";
+  document.getElementById("ovStatusBadge").textContent = ovRun ? "Активен + В трее" : "Остановлен";
   document.getElementById("qOverlayDaemon").checked = ovRun;
   document.getElementById("swOverlayDaemon").checked = ovRun;
+  document.getElementById("adminFpsBanner").style.display = STATE.is_admin ? "none" : "flex";
 
   document.getElementById("stealthTopBadge").style.display = cfg.launch.stealth_mode ? "inline-flex" : "none";
   document.getElementById("stPlayerFound").textContent = STATE.roblox.player_found ? "✅ Найден" : "❌ Не найден";
@@ -263,13 +491,15 @@ function syncUI() {
   document.getElementById("stProtocol").textContent = STATE.protocol_registered ? "✅ Активен" : "Выкл";
   document.getElementById("stFpsPresetFx").textContent = `${cfg.basic_settings.fps_cap} FPS • ${cfg.fastflags.preset} • ${cfg.shaders.enabled ? cfg.shaders.preset : "off"}`;
   renderLiveServerCard(STATE.live_server);
+  renderRpcStatus(STATE.live_rpc);
 
   document.getElementById("swSplashEnabled").checked = cfg.splash.enabled !== false;
   document.getElementById("inSplashTagline").value = cfg.splash.tagline || "";
   document.querySelectorAll("[data-splash-style]").forEach((c) => c.classList.toggle("active", c.dataset.splashStyle === cfg.splash.style));
 
+  // Overlays
   const ov = cfg.overlays;
-  document.getElementById("swGhostMode").checked = ov.ghost_mode !== false;
+  document.getElementById("swGhostMode").checked = !!ov.ghost_mode;
   document.getElementById("swOnlyRoblox").checked = !!ov.only_over_roblox;
   document.getElementById("swHud").checked = !!ov.hud.enabled;
   document.querySelectorAll("[data-hud-key]").forEach((b) => b.classList.toggle("active", !!ov.hud[b.dataset.hudKey]));
@@ -284,11 +514,19 @@ function syncUI() {
   document.getElementById("inKsOpacity").value = Math.round((ov.keystrokes.opacity ?? 0.90) * 100);
   document.getElementById("inKsAccent").value = ov.keystrokes.accent || "#9b7bff";
 
-  document.getElementById("swMusic").checked = !!ov.music.enabled;
-  document.querySelectorAll("[data-mus-key]").forEach((b) => b.classList.toggle("active", !!ov.music[b.dataset.musKey]));
-  const musSc = Math.round((ov.music.scale ?? 1.0) * 100), musOp = Math.round((ov.music.opacity ?? 0.92) * 100);
+  // AuraHUD Music Settings
+  const mus = ov.music;
+  document.getElementById("swMusic").checked = !!mus.enabled;
+  document.querySelectorAll("[data-mpreset]").forEach((c) => c.classList.toggle("active", c.dataset.mpreset === (mus.size_preset || "standard")));
+  document.getElementById("selMusSource").value = mus.source_filter || "all";
+  document.getElementById("selMusShape").value = mus.cover_shape || "circle";
+  document.querySelectorAll("[data-mus-key]").forEach((b) => b.classList.toggle("active", !!mus[b.dataset.musKey]));
+  const musSc = Math.round((mus.scale ?? 1.0) * 100), musOp = Math.round((mus.opacity ?? 0.92) * 100);
   document.getElementById("inMusScale").value = musSc; document.getElementById("vMusScale").textContent = `${musSc}%`;
   document.getElementById("inMusOpacity").value = musOp; document.getElementById("vMusOp").textContent = `${musOp}%`;
+  const offVal = Number(mus.lyrics_offset || 0.0);
+  document.getElementById("inMusOffset").value = Math.round(offVal * 10);
+  document.getElementById("vMusOffset").textContent = `${offVal >= 0 ? "+" : ""}${offVal.toFixed(1)}s`;
 
   const ch = ov.crosshair;
   document.getElementById("swCrosshair").checked = !!ch.enabled;
@@ -297,10 +535,13 @@ function syncUI() {
   document.getElementById("inChGap").value = ch.gap ?? 4; document.getElementById("inChColor").value = ch.color || "#38bdf8";
   document.getElementById("btnChOutline").classList.toggle("active", ch.outline !== false);
   drawCrosshairPreview();
-  document.querySelectorAll("select[data-hk]").forEach((s) => { s.value = cfg.hotkeys?.[s.dataset.hk] || ""; });
 
+  // Network & Voidstrap Server Card
   const net = cfg.network || {};
   document.getElementById("swServerToast").checked = net.server_toast_enabled !== false;
+  document.querySelectorAll("[data-nt-key]").forEach((b) => b.classList.toggle("active", net[b.dataset.ntKey] !== false));
+  document.getElementById("selToastCorner").value = net.toast_corner || "bottom_right";
+  document.getElementById("inToastDur").value = net.toast_duration_sec ?? 6;
   document.getElementById("swAutoReconnect").checked = !!net.auto_reconnect;
   document.getElementById("inBlacklistRegions").value = (net.blacklist_regions || []).join(", ");
 
@@ -309,17 +550,29 @@ function syncUI() {
   document.getElementById("ocrX").value = ocr.x; document.getElementById("ocrY").value = ocr.y;
   document.getElementById("ocrW").value = ocr.w; document.getElementById("ocrH").value = ocr.h;
 
+  // Autoclicker & Automation
   const auto = cfg.automation || {}, ac = auto.autoclicker || {};
   document.getElementById("swAutoclicker").checked = !!ac.enabled;
   document.getElementById("inAcCps").value = ac.cps ?? 12; document.getElementById("vAcCps").textContent = `${ac.cps ?? 12} CPS`;
-  document.getElementById("selAcBtn").value = ac.button || "lmb"; document.getElementById("selAcMode").value = ac.mode || "hold"; document.getElementById("selAcTrig").value = ac.trigger_key || "F5";
+  document.getElementById("selAcBtn").value = ac.button || "lmb"; document.getElementById("selAcMode").value = ac.mode || "hold";
+  setBindBtnLabel(document.getElementById("btnBindAc"), ac.trigger_key || "");
   document.getElementById("swAntiAfk").checked = !!auto.anti_afk_enabled; document.getElementById("swEcoRamAuto").checked = !!auto.eco_ram_auto;
 
+  // Discord RPC
   const rpc = cfg.discord_rpc || {};
-  document.getElementById("swDiscordRpc").checked = rpc.enabled !== false;
+  document.getElementById("swDiscordRpc").checked = !!rpc.enabled;
+  document.getElementById("inRpcClientId").value = rpc.client_id || "";
   document.querySelectorAll("[data-rpc-key]").forEach((b) => b.classList.toggle("active", rpc[b.dataset.rpcKey] !== false));
   document.getElementById("inRpcState").value = rpc.custom_state || "";
 
+  // Raw FastFlags
+  document.getElementById("swRawFlagsEnabled").checked = !!cfg.fastflags.raw_enabled;
+  const rawEl = document.getElementById("rawFlagsInput");
+  if (!rawEl.value && cfg.fastflags.raw_json && Object.keys(cfg.fastflags.raw_json).length) {
+    rawEl.value = JSON.stringify(cfg.fastflags.raw_json, null, 2);
+  }
+
+  // Shaders / Mods / Avatar / Launch / Basic / Flags / Themes
   const sh = cfg.shaders;
   document.getElementById("swShaders").checked = !!sh.enabled; document.getElementById("qShaders").checked = !!sh.enabled;
   document.querySelectorAll("#shaderPresetChips .chip").forEach((c) => c.classList.toggle("active", sh.enabled ? (c.dataset.shPreset === sh.preset) : (c.dataset.shPreset === "off")));
@@ -363,8 +616,9 @@ function syncUI() {
   document.getElementById("swAnim").checked = cfg.ui.animations !== false;
   document.getElementById("selLanguage").value = cfg.ui.language || "auto";
 
+  renderHotkeysTab();
   renderMeshes(STATE.avatar_status?.meshes);
-  renderStage3DynamicLists();
+  renderDynamicLists();
   applyTheme();
   applyI18n();
 }
@@ -384,6 +638,13 @@ function bindEvents() {
     };
   });
 
+  document.getElementById("btnToggleFullscreen").onclick = () => pywebview.api.toggle_fullscreen();
+  document.getElementById("btnRelaunchAdmin").onclick = async () => {
+    const r = await pywebview.api.relaunch_as_admin();
+    if (!r.ok) toast(r.error || "Не удалось перезапустить от Админа", "err");
+  };
+
+  // Launch & Splash
   document.getElementById("btnLaunchRoblox").onclick = async () => { const r = await pywebview.api.launch_roblox(); toast(r.ok ? "Запускаем через SupSpeedyStrap Splash! 🔥" : (r.error || "Ошибка"), r.ok ? "ok" : "err"); };
   const doPreviewSplash = async () => { await pywebview.api.preview_splash(); toast("Открыт предпросмотр загрузчика по центру 🎬"); };
   document.getElementById("btnQuickPreviewSplash").onclick = doPreviewSplash; document.getElementById("btnPreviewSplash").onclick = doPreviewSplash;
@@ -391,10 +652,11 @@ function bindEvents() {
   document.getElementById("btnSaveSplashTagline").onclick = async () => { const v = document.getElementById("inSplashTagline").value; STATE.config.splash.tagline = v; await pywebview.api.update_splash({ tagline: v }); toast("Подпись сохранена ✅"); };
   document.getElementById("btnPickSplashMedia").onclick = async () => { const r = await pywebview.api.pick_splash_media(); if (r.ok) { STATE.config.splash = r.splash; syncUI(); toast(`Баннер: ${r.filename} 🖼️`); } };
 
-  const onDaemonToggle = async (checked) => { const r = await pywebview.api.set_overlay_daemon(checked); STATE.overlay_running = r.running; syncUI(); toast(checked ? "Стеклянные оверлеи запущены! 📊" : "Оверлеи остановлены"); };
+  // Overlays & AuraHUD Music
+  const onDaemonToggle = async (checked) => { const r = await pywebview.api.set_overlay_daemon(checked); STATE.overlay_running = r.running; syncUI(); toast(checked ? "Оверлеи и значок в трее запущены! 📊" : "Оверлеи остановлены"); };
   document.getElementById("qOverlayDaemon").onchange = (e) => onDaemonToggle(e.target.checked);
   document.getElementById("swOverlayDaemon").onchange = (e) => onDaemonToggle(e.target.checked);
-  document.getElementById("swGhostMode").onchange = (e) => { patchOverlay({ ghost_mode: e.target.checked }); toast(e.target.checked ? "Призрак ВКЛ" : "Режим правки! Двигай и меняй размер за угол"); };
+  document.getElementById("swGhostMode").onchange = (e) => { patchOverlay({ ghost_mode: e.target.checked }); toast(e.target.checked ? "Режим призрака ВКЛ" : "Режим призрака ВЫКЛ — двигай оверлеи мышкой"); };
   document.getElementById("swOnlyRoblox").onchange = (e) => patchOverlay({ only_over_roblox: e.target.checked });
 
   document.getElementById("swHud").onchange = (e) => patchOverlay({ hud: { enabled: e.target.checked } });
@@ -412,11 +674,16 @@ function bindEvents() {
   document.getElementById("inKsAccent").onchange = (e) => patchOverlay({ keystrokes: { accent: e.target.value } });
 
   document.getElementById("swMusic").onchange = (e) => patchOverlay({ music: { enabled: e.target.checked } });
+  document.querySelectorAll("[data-mpreset]").forEach((c) => { c.onclick = () => patchOverlay({ music: { size_preset: c.dataset.mpreset } }); });
+  document.getElementById("selMusSource").onchange = (e) => patchOverlay({ music: { source_filter: e.target.value } });
+  document.getElementById("selMusShape").onchange = (e) => patchOverlay({ music: { cover_shape: e.target.value } });
   document.querySelectorAll("[data-mus-key]").forEach((btn) => { btn.onclick = () => patchOverlay({ music: { [btn.dataset.musKey]: !STATE.config.overlays.music[btn.dataset.musKey] } }); });
   document.getElementById("inMusScale").oninput = (e) => { document.getElementById("vMusScale").textContent = `${e.target.value}%`; };
   document.getElementById("inMusScale").onchange = (e) => patchOverlay({ music: { scale: Number(e.target.value) / 100 } });
   document.getElementById("inMusOpacity").oninput = (e) => { document.getElementById("vMusOp").textContent = `${e.target.value}%`; };
   document.getElementById("inMusOpacity").onchange = (e) => patchOverlay({ music: { opacity: Number(e.target.value) / 100 } });
+  document.getElementById("inMusOffset").oninput = (e) => { const v = Number(e.target.value)/10; document.getElementById("vMusOffset").textContent = `${v >= 0 ? "+" : ""}${v.toFixed(1)}s`; };
+  document.getElementById("inMusOffset").onchange = (e) => patchOverlay({ music: { lyrics_offset: Number(e.target.value) / 10 } });
 
   document.getElementById("swCrosshair").onchange = (e) => patchOverlay({ crosshair: { enabled: e.target.checked } });
   document.querySelectorAll("#chStyleChips .chip").forEach((c) => { c.onclick = () => patchOverlay({ crosshair: { style: c.dataset.chs } }); });
@@ -425,11 +692,29 @@ function bindEvents() {
     document.getElementById(id).onchange = () => patchOverlay({ crosshair: { size: parseInt(document.getElementById("inChSize").value, 10) || 10, thickness: parseInt(document.getElementById("inChThick").value, 10) || 2, gap: parseInt(document.getElementById("inChGap").value, 10) || 4, color: document.getElementById("inChColor").value } });
   });
 
+  // Reset all hotkeys
+  document.getElementById("btnResetAllHotkeys").onclick = async () => {
+    const r = await pywebview.api.reset_all_hotkeys();
+    if (r.ok) { STATE.config.hotkeys = r.hotkeys; renderHotkeysTab(); toast("Все глобальные хоткеи очищены ✅"); }
+  };
+
+  // Network & Voidstrap Server Card
   document.getElementById("btnRefreshServer").onclick = async () => { const r = await pywebview.api.get_live_server(); if (r.ok) { STATE.live_server = r.server; renderLiveServerCard(r.server); toast("Статус обновлён"); } };
   document.getElementById("btnQuickRejoin").onclick = async () => { const r = await pywebview.api.quick_rejoin(false); toast(r.ok ? "Реджойн! 🔄" : (r.error || "Ошибка"), r.ok ? "ok" : "err"); };
   document.getElementById("btnHopServer").onclick = async () => { const r = await pywebview.api.quick_rejoin(true); toast(r.ok ? "Новый сервер! 🎲" : (r.error || "Ошибка"), r.ok ? "ok" : "err"); };
   document.getElementById("btnCopyInvite").onclick = async () => { const r = await pywebview.api.get_invite_link(); if (r.ok) { try { await navigator.clipboard.writeText(r.web_url); } catch {} toast(`Инвайт скопирован! ${r.web_url}`); } else toast(r.error || "Не в игре", "err"); };
+  document.getElementById("btnTestServerToast").onclick = async () => { await pywebview.api.test_server_toast(); toast("Показана карточка входа на сервер! 🔔"); };
   document.getElementById("swServerToast").onchange = async (e) => { STATE.config.network.server_toast_enabled = e.target.checked; await pywebview.api.update_network({ server_toast_enabled: e.target.checked }); };
+  document.querySelectorAll("[data-nt-key]").forEach((b) => {
+    b.onclick = async () => {
+      const k = b.dataset.ntKey, nv = !(STATE.config.network[k] !== false);
+      STATE.config.network[k] = nv;
+      await pywebview.api.update_network({ [k]: nv });
+      syncUI();
+    };
+  });
+  document.getElementById("selToastCorner").onchange = async (e) => { STATE.config.network.toast_corner = e.target.value; await pywebview.api.update_network({ toast_corner: e.target.value }); };
+  document.getElementById("inToastDur").onchange = async (e) => { const v = Math.max(2, Math.min(20, parseInt(e.target.value,10)||6)); STATE.config.network.toast_duration_sec = v; await pywebview.api.update_network({ toast_duration_sec: v }); };
   document.getElementById("swAutoReconnect").onchange = async (e) => { STATE.config.network.auto_reconnect = e.target.checked; await pywebview.api.update_network({ auto_reconnect: e.target.checked }); };
   document.getElementById("btnSaveBlacklist").onclick = async () => { const list = document.getElementById("inBlacklistRegions").value.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean); STATE.config.network.blacklist_regions = list; await pywebview.api.update_network({ blacklist_regions: list }); toast(`Чёрный список: ${list.join(", ") || "пуст"}`); };
 
@@ -450,70 +735,156 @@ function bindEvents() {
   document.getElementById("btnFindEmpty").onclick = () => searchServers("Asc");
   document.getElementById("btnFindFull").onclick = () => searchServers("Desc");
 
+  // Translator
   document.getElementById("btnSlangMode").onclick = async () => { const nv = !STATE.config.translator.slang_mode; STATE.config.translator.slang_mode = nv; await pywebview.api.update_translator({ slang_mode: nv }); syncUI(); };
   document.getElementById("btnTrRuEn").onclick = async () => { const r = await pywebview.api.translate_quick(document.getElementById("inQuickTr").value, "en", STATE.config.translator.slang_mode); document.getElementById("outQuickTr").value = r.translated || r.error || ""; if (r.ok) { try { await navigator.clipboard.writeText(r.translated); } catch {} toast("Скопировано в буфер! 💬"); } };
   document.getElementById("btnTrEnRu").onclick = async () => { const r = await pywebview.api.translate_quick(document.getElementById("inQuickTr").value, "ru", false); document.getElementById("outQuickTr").value = r.translated || r.error || ""; };
   document.getElementById("btnSaveOcrBox").onclick = async () => { const reg = { x: parseInt(document.getElementById("ocrX").value,10)||10, y: parseInt(document.getElementById("ocrY").value,10)||40, w: parseInt(document.getElementById("ocrW").value,10)||460, h: parseInt(document.getElementById("ocrH").value,10)||280 }; STATE.config.translator.ocr_region = reg; await pywebview.api.update_translator({ ocr_region: reg }); toast("Зона OCR сохранена ✅"); };
   document.getElementById("btnTestOcr").onclick = async () => { toast("Сканируем экран..."); const r = await pywebview.api.test_ocr_chat(); if (r.ok) { document.getElementById("outQuickTr").value = r.translated; toast("OCR переведён! 👁️"); } else toast(r.error || "OCR ошибка", "err"); };
 
-  const saveAc = async () => {
-    const r = await pywebview.api.update_automation({ autoclicker: { enabled: document.getElementById("swAutoclicker").checked, cps: parseInt(document.getElementById("inAcCps").value,10)||12, button: document.getElementById("selAcBtn").value, mode: document.getElementById("selAcMode").value, trigger_key: document.getElementById("selAcTrig").value } });
+  // Autoclicker & Macros (Live Key/Combo Recorder!)
+  const saveAc = async (overrideTrig = undefined) => {
+    const trig = overrideTrig !== undefined ? overrideTrig : (STATE.config.automation.autoclicker.trigger_key || "");
+    const r = await pywebview.api.update_automation({
+      autoclicker: {
+        enabled: document.getElementById("swAutoclicker").checked,
+        cps: parseInt(document.getElementById("inAcCps").value, 10) || 12,
+        button: document.getElementById("selAcBtn").value,
+        mode: document.getElementById("selAcMode").value,
+        trigger_key: trig,
+      }
+    });
     if (r.ok) { STATE.config.automation = r.automation; STATE.overlay_running = r.overlay_running; syncUI(); }
   };
   document.getElementById("inAcCps").oninput = (e) => { document.getElementById("vAcCps").textContent = `${e.target.value} CPS`; };
-  ["swAutoclicker","inAcCps","selAcBtn","selAcMode","selAcTrig"].forEach((id) => { document.getElementById(id).onchange = saveAc; });
+  ["swAutoclicker","inAcCps","selAcBtn","selAcMode"].forEach((id) => { document.getElementById(id).onchange = () => saveAc(); });
+  document.getElementById("btnBindAc").onclick = () => {
+    const btn = document.getElementById("btnBindAc");
+    startRecording(btn, STATE.config.automation.autoclicker.trigger_key || "", async (combo) => {
+      await saveAc(combo);
+      toast(`Автокликер: ${combo}`);
+    });
+  };
+  document.getElementById("btnClearAc").onclick = () => saveAc("");
+
+  document.getElementById("btnBindNewMac").onclick = () => {
+    const btn = document.getElementById("btnBindNewMac");
+    startRecording(btn, NEW_MACRO_BIND, (combo) => { NEW_MACRO_BIND = combo; });
+  };
+  document.getElementById("btnClearNewMac").onclick = () => {
+    NEW_MACRO_BIND = "";
+    setBindBtnLabel(document.getElementById("btnBindNewMac"), "");
+  };
+
   document.getElementById("swAntiAfk").onchange = async (e) => { const r = await pywebview.api.update_automation({ anti_afk_enabled: e.target.checked }); if (r.ok) { STATE.config.automation = r.automation; STATE.overlay_running = r.overlay_running; syncUI(); } };
   document.getElementById("swEcoRamAuto").onchange = async (e) => { const r = await pywebview.api.update_automation({ eco_ram_auto: e.target.checked }); if (r.ok) { STATE.config.automation = r.automation; syncUI(); } };
   document.querySelectorAll("[data-grid]").forEach((b) => { b.onclick = async () => { const r = await pywebview.api.arrange_window_grid(b.dataset.grid); toast(r.ok ? `Выстроено окон: ${r.count} (${r.layout}) 🪟` : (r.error || "Окна не найдены"), r.ok ? "ok" : "err"); }; });
 
   document.getElementById("btnAddMacro").onclick = async () => {
-    const name = document.getElementById("inMacName").value.trim() || "Новый макрос", trig = document.getElementById("inMacTrig").value, raw = document.getElementById("inMacSteps").value.trim();
-    if (!raw) { toast("Укажи шаги, напр: Q:40, LMB:60", "err"); return; }
-    const steps = raw.split(",").map((part) => { const [kR, dR] = part.trim().split(":"); const k = (kR||"Q").trim().toUpperCase(), delay_ms = parseInt(dR,10)||50; return (k==="LMB"||k==="RMB") ? { type:"mouse", button:k.toLowerCase(), delay_ms } : { type:"key", key:k, delay_ms }; });
-    const list = listOrEmpty(STATE.config.automation.macros); list.push({ id: `m_${Date.now()}`, name, enabled: true, trigger_key: trig, mode: "once", steps });
-    await pywebview.api.save_macros_list(list); document.getElementById("inMacName").value = ""; document.getElementById("inMacSteps").value = ""; renderStage3DynamicLists(); toast(`Макрос «${name}» добавлен! ⚡`);
+    const name = document.getElementById("inMacName").value.trim() || "Новый макрос", raw = document.getElementById("inMacSteps").value.trim();
+    if (!raw) { toast("Укажи шаги, напр: Q:40, LMB:60 или MOVE:420:0:20", "err"); return; }
+    const steps = raw.split(",").map((part) => {
+      const cols = part.trim().split(":");
+      const k = (cols[0] || "Q").trim().toUpperCase();
+      if (k === "MOVE") return { type: "mouse_move", dx: parseInt(cols[1],10)||0, dy: parseInt(cols[2],10)||0, delay_ms: parseInt(cols[3],10)||20 };
+      const delay_ms = parseInt(cols[1],10) || 40;
+      if (k === "LMB" || k === "RMB" || k === "MMB") return { type: "mouse", button: k.toLowerCase(), delay_ms };
+      return { type: "key", key: k, delay_ms };
+    });
+    const list = listOrEmpty(STATE.config.automation.macros);
+    list.push({ id: `m_${Date.now()}`, name, enabled: true, trigger_key: NEW_MACRO_BIND, mode: "once", steps });
+    await pywebview.api.save_macros_list(list);
+    document.getElementById("inMacName").value = ""; document.getElementById("inMacSteps").value = "";
+    NEW_MACRO_BIND = ""; setBindBtnLabel(document.getElementById("btnBindNewMac"), "");
+    renderDynamicLists(); toast(`Макрос «${name}» добавлен! ⚡`);
   };
 
+  // Hub, Discord RPC & Priced Skin Inspector
   document.getElementById("btnAddFav").onclick = async () => {
     const pid = parseInt(document.getElementById("inFavPlaceId").value, 10); if (!pid) { toast("Введи PlaceId!", "err"); return; }
     const r = await pywebview.api.add_favorite_game(pid, document.getElementById("inFavNote").value.trim());
-    if (r.ok) { STATE.config.quick_hub.favorites = r.favorites; document.getElementById("inFavPlaceId").value = ""; document.getElementById("inFavNote").value = ""; renderStage3DynamicLists(); toast(`Добавлено: ${r.added} 🎮`); }
+    if (r.ok) { STATE.config.quick_hub.favorites = r.favorites; document.getElementById("inFavPlaceId").value = ""; document.getElementById("inFavNote").value = ""; renderDynamicLists(); toast(`Добавлено: ${r.added} 🎮`); }
   };
-  document.getElementById("swDiscordRpc").onchange = async (e) => { const r = await pywebview.api.update_discord_rpc({ enabled: e.target.checked }); if (r.ok) { STATE.config.discord_rpc = r.discord_rpc; syncUI(); } };
+
+  document.getElementById("linkDiscordPortal").onclick = (e) => { e.preventDefault(); pywebview.api.open_url("https://discord.com/developers/applications"); };
+  document.getElementById("swDiscordRpc").onchange = async (e) => {
+    const cid = document.getElementById("inRpcClientId").value.trim();
+    const r = await pywebview.api.update_discord_rpc({ enabled: e.target.checked, client_id: cid });
+    if (r.ok) { STATE.config.discord_rpc = r.discord_rpc; STATE.live_rpc = r.live_rpc; syncUI(); }
+  };
+  document.getElementById("inRpcClientId").onchange = async (e) => {
+    const cid = e.target.value.trim();
+    STATE.config.discord_rpc.client_id = cid;
+    await pywebview.api.update_discord_rpc({ client_id: cid });
+  };
+  document.getElementById("btnTestRpc").onclick = async () => {
+    const cid = document.getElementById("inRpcClientId").value.trim();
+    toast("Проверяем подключение к Discord...");
+    const r = await pywebview.api.test_discord_rpc(cid);
+    STATE.live_rpc = r.status;
+    renderRpcStatus(r.status);
+    toast(r.ok ? "Discord RPC подключён! 💜" : (r.status?.message || "Ошибка RPC"), r.ok ? "ok" : "err");
+  };
   document.querySelectorAll("[data-rpc-key]").forEach((b) => { b.onclick = async () => { const k = b.dataset.rpcKey, nv = !(STATE.config.discord_rpc[k] !== false); STATE.config.discord_rpc[k] = nv; await pywebview.api.update_discord_rpc({ [k]: nv }); syncUI(); }; });
-  document.getElementById("btnSaveRpcState").onclick = async () => { const v = document.getElementById("inRpcState").value; STATE.config.discord_rpc.custom_state = v; await pywebview.api.update_discord_rpc({ custom_state: v }); toast("Discord RPC обновлён 💜"); };
+  document.getElementById("btnSaveRpcState").onclick = async () => { const v = document.getElementById("inRpcState").value; STATE.config.discord_rpc.custom_state = v; await pywebview.api.update_discord_rpc({ custom_state: v }); toast("Статус Discord RPC обновлён 💜"); };
+
   document.getElementById("btnCheckRadar").onclick = async () => {
     const out = document.getElementById("radarResult"); out.textContent = "Проверяем CDN Roblox...";
     const r = await pywebview.api.check_update_radar();
     if (!r.ok) { out.textContent = `Ошибка: ${r.error}`; return; }
     out.innerHTML = r.up_to_date ? `<span style="color:#4ade80;">✅ Актуальная версия!</span> (${esc(r.live)})` : `<span style="color:#fbbf24;">⚠️ Вышла обнова!</span> Установлено: <b>${esc(r.installed)}</b> → Live: <b>${esc(r.live)}</b>`;
   };
+
+  // Stage 4 Item 1: Skin Inspector WITH Total Robux + Individual Item Prices!
   document.getElementById("btnInspectSkin").onclick = async () => {
     const q = document.getElementById("inSkinQuery").value.trim(); if (!q) return;
-    const out = document.getElementById("skinInspectorOut"); out.innerHTML = `<p class="card-desc">Загружаем скин ${esc(q)}...</p>`;
+    const out = document.getElementById("skinInspectorOut"); out.innerHTML = `<p class="card-desc">Загружаем скин и цены вещей игрока ${esc(q)}...</p>`;
     const r = await pywebview.api.inspect_skin(q);
     if (!r.ok) { out.innerHTML = `<p style="color:#fb7185;">❌ ${esc(r.error)}</p>`; return; }
-    const itemsHtml = (r.assets || []).map((a) => `<button class="asset-chip" data-open-url="${esc(a.url)}">${esc(a.name)} <span class="card-desc">(${esc(a.type)})</span></button>`).join("");
-    out.innerHTML = `<div class="skin-result"><img class="skin-render" src="${esc(r.fullbody || r.headshot)}" alt="" /><div style="flex:1;min-width:0;"><div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;"><strong style="font-size:17px;">${esc(r.display_name)}</strong><span class="pill-tag">@${esc(r.username)} • ID: ${r.user_id}</span><span class="pill-tag">${esc(r.avatar_type)}</span></div><div class="card-desc" style="margin-bottom:10px;">Регистрация: ${esc(r.created)} • Вещей: <b>${(r.assets||[]).length}</b></div><div>${itemsHtml || '<span class="card-desc">Нет аксессуаров</span>'}</div></div></div>`;
+    const totalFmt = Number(r.total_robux || 0).toLocaleString("ru-RU");
+    const itemsHtml = (r.assets || []).map((a) => `
+      <button class="asset-chip" data-open-url="${esc(a.url)}">
+        <span>${esc(a.name)}</span>
+        <span class="card-desc">(${esc(a.type)})</span>
+        <span class="price-badge ${esc(a.price_kind || "unknown")}">${esc(a.price_label || "—")}</span>
+      </button>`).join("");
+    out.innerHTML = `
+      <div class="skin-result">
+        <img class="skin-render" src="${esc(r.fullbody || r.headshot)}" alt="" />
+        <div style="flex:1;min-width:0;">
+          <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+            <strong style="font-size:17px;">${esc(r.display_name)}</strong>
+            <span class="pill-tag">@${esc(r.username)} • ID: ${r.user_id}</span>
+            <span class="pill-tag">${esc(r.avatar_type)}</span>
+            <span class="skin-total-pill">💎 Итого: ${totalFmt} R$</span>
+          </div>
+          <div class="card-desc" style="margin-bottom:10px;">
+            Регистрация: ${esc(r.created)} • Вещей: <b>${(r.assets||[]).length}</b> • Free: <b>${r.free_count || 0}</b> • Offsale: <b>${r.offsale_count || 0}</b>${r.limited_count ? ` • Limited: <b>${r.limited_count}</b>` : ""}
+          </div>
+          <div>${itemsHtml || '<span class="card-desc">Нет аксессуаров</span>'}</div>
+        </div>
+      </div>`;
     out.querySelectorAll("[data-open-url]").forEach((b) => { b.onclick = () => pywebview.api.open_url(b.dataset.openUrl); });
   };
+
   document.getElementById("btnAddProfile").onclick = async () => {
     const pid = parseInt(document.getElementById("inProfPid").value, 10); if (!pid) return;
     const profs = listOrEmpty(STATE.config.quick_hub.game_profiles);
     profs.push({ place_id: pid, name: document.getElementById("inProfName").value.trim() || `Place ${pid}`, fastflags_preset: document.getElementById("inProfFf").value, shader_preset: document.getElementById("inProfSh").value, crosshair: false });
-    await pywebview.api.save_hub_list("game_profiles", profs); document.getElementById("inProfPid").value = ""; document.getElementById("inProfName").value = ""; renderStage3DynamicLists(); toast("Профиль добавлен 🎛️");
+    await pywebview.api.save_hub_list("game_profiles", profs); document.getElementById("inProfPid").value = ""; document.getElementById("inProfName").value = ""; renderDynamicLists(); toast("Профиль добавлен 🎛️");
   };
   document.getElementById("btnAddVip").onclick = async () => {
     const name = document.getElementById("inVipName").value.trim(), url = document.getElementById("inVipUrl").value.trim(); if (!name || !url) return;
     const vips = listOrEmpty(STATE.config.quick_hub.vip_servers); vips.push({ name, url });
-    await pywebview.api.save_hub_list("vip_servers", vips); document.getElementById("inVipName").value = ""; document.getElementById("inVipUrl").value = ""; renderStage3DynamicLists(); toast("VIP сохранён 🔑");
+    await pywebview.api.save_hub_list("vip_servers", vips); document.getElementById("inVipName").value = ""; document.getElementById("inVipUrl").value = ""; renderDynamicLists(); toast("VIP сохранён 🔑");
   };
   document.getElementById("btnAddAlt").onclick = async () => {
     const username = document.getElementById("inAltUser").value.trim(); if (!username) return;
     const alts = listOrEmpty(STATE.config.quick_hub.alts); alts.push({ username, note: document.getElementById("inAltNote").value.trim() });
-    await pywebview.api.save_hub_list("alts", alts); document.getElementById("inAltUser").value = ""; document.getElementById("inAltNote").value = ""; renderStage3DynamicLists(); toast(`Альт ${username} добавлен 👥`);
+    await pywebview.api.save_hub_list("alts", alts); document.getElementById("inAltUser").value = ""; document.getElementById("inAltNote").value = ""; renderDynamicLists(); toast(`Альт ${username} добавлен 👥`);
   };
 
+  // Shaders / Mods / Avatar / Launch / Basic
   const onShaderToggle = async (checked) => { const p = checked && STATE.config.shaders.preset === "off" ? "rtx_glow" : STATE.config.shaders.preset; const r = await pywebview.api.update_shaders({ enabled: checked, preset: p }); if (r.ok) { STATE.config.shaders = r.shaders; STATE.overlay_running = r.overlay_running; syncUI(); toast(checked ? `Шейдер ВКЛ (${p}) 🌈` : "Шейдер выключен"); } };
   document.getElementById("swShaders").onchange = (e) => onShaderToggle(e.target.checked);
   document.getElementById("qShaders").onchange = (e) => onShaderToggle(e.target.checked);
@@ -556,17 +927,50 @@ function bindEvents() {
   document.getElementById("btnRepairRoblox").onclick = async () => { const r = await pywebview.api.repair_roblox(); toast(r.ok ? r.message : (r.error||"Ошибка"), r.ok?"ok":"err"); };
   document.getElementById("btnTrimRam").onclick = async () => { const r = await pywebview.api.trim_ram(); toast(r.ok ? `Сжато окон: ${r.trimmed}` : "Нет окон", r.ok?"ok":"err"); };
 
+  // FastFlags: Presets + Doctor (+ File Import) + Unrestricted Raw (+ File Import)
   document.querySelectorAll("#presetChips .chip").forEach((c) => { c.onclick = async () => { const r = await pywebview.api.set_fastflags_preset(c.dataset.preset); if (r.ok) { STATE.config.fastflags = r.fastflags; syncUI(); renderFastFlagsCatalog(document.getElementById("flagSearch").value); toast(`Пресет: ${c.dataset.preset}`); } }; });
   document.getElementById("flagSearch").oninput = (e) => renderFastFlagsCatalog(e.target.value);
+
+  document.getElementById("btnDoctorImportFile").onclick = async () => {
+    const r = await pywebview.api.import_fastflags_file();
+    if (r.ok) { document.getElementById("doctorInput").value = r.content; toast(`Загружен файл: ${r.filename} 📂`); }
+  };
   const runDoctor = async (apply) => {
     const rep = await pywebview.api.run_config_doctor(document.getElementById("doctorInput").value, apply);
     const box = document.getElementById("doctorReport"); box.classList.add("visible");
     if (!rep.ok) { box.innerHTML = `<strong style="color:#fb7185;">❌ ${esc(rep.error)}</strong>`; return; }
     document.getElementById("doctorInput").value = JSON.stringify(rep.valid_flags, null, 2);
     box.innerHTML = `<strong style="color:#4ade80;">✅ Безопасных: ${Object.keys(rep.valid_flags).length}</strong> • Вырезано опасных: <b>${rep.removed_dangerous.length}</b> • Вне Allowlist: <b>${rep.removed_non_allowlist.length}</b>`;
-    if (apply) { STATE.config.fastflags.preset = "custom"; STATE.config.fastflags.custom_json = rep.valid_flags; syncUI(); toast("Применено! 🩺"); }
+    if (apply) { STATE.config.fastflags.preset = "custom"; STATE.config.fastflags.custom_json = rep.valid_flags; syncUI(); toast("Очищенный конфиг применён! 🩺"); }
   };
-  document.getElementById("btnDoctorScan").onclick = () => runDoctor(false); document.getElementById("btnDoctorApply").onclick = () => runDoctor(true);
+  document.getElementById("btnDoctorScan").onclick = () => runDoctor(false);
+  document.getElementById("btnDoctorApply").onclick = () => runDoctor(true);
+
+  document.getElementById("btnRawImportFile").onclick = async () => {
+    const r = await pywebview.api.import_fastflags_file();
+    if (r.ok) { document.getElementById("rawFlagsInput").value = r.content; toast(`Загружен Raw-файл: ${r.filename} 📂`); }
+  };
+  document.getElementById("swRawFlagsEnabled").onchange = async (e) => {
+    const r = await pywebview.api.apply_raw_fastflags(document.getElementById("rawFlagsInput").value, e.target.checked);
+    if (r.ok) { STATE.config.fastflags.raw_enabled = r.raw_enabled; STATE.config.fastflags.raw_json = r.flags; toast(e.target.checked ? `Raw FastFlags ВКЛ (${r.count} шт.) ⚠️` : "Raw FastFlags выключены"); }
+    else { e.target.checked = false; toast(r.error || "Ошибка JSON", "err"); }
+  };
+  document.getElementById("btnRawApply").onclick = async () => {
+    const r = await pywebview.api.apply_raw_fastflags(document.getElementById("rawFlagsInput").value, true);
+    if (r.ok) {
+      STATE.config.fastflags.raw_enabled = true; STATE.config.fastflags.raw_json = r.flags;
+      document.getElementById("rawFlagsInput").value = JSON.stringify(r.flags, null, 2);
+      syncUI();
+      toast(`Применено Raw FastFlags: ${r.count} шт. 🔥`);
+    } else toast(r.error || "Ошибка JSON", "err");
+  };
+  document.getElementById("btnRawClear").onclick = async () => {
+    await pywebview.api.clear_raw_fastflags();
+    STATE.config.fastflags.raw_enabled = false; STATE.config.fastflags.raw_json = {};
+    document.getElementById("rawFlagsInput").value = "";
+    syncUI(); toast("Raw FastFlags очищены ✅");
+  };
+
   document.getElementById("btnExportBundle").onclick = async () => { const r = await pywebview.api.export_bundle(); if (r.ok) toast("Экспортировано 📦"); };
   document.getElementById("btnImportBundle").onclick = async () => { const r = await pywebview.api.import_bundle(); if (r.ok) { STATE.config = r.config; syncUI(); renderFastFlagsCatalog(); toast("Сборка загружена! 🔥"); } };
 
@@ -586,4 +990,12 @@ window.addEventListener("pywebviewready", async () => {
   bindEvents();
   syncUI();
   renderFastFlagsCatalog();
+  // Periodic refresh of live server + Discord RPC status every 4s
+  setInterval(async () => {
+    try {
+      const [sr, rr] = await Promise.all([pywebview.api.get_live_server(), pywebview.api.get_live_rpc_status()]);
+      if (sr?.ok) { STATE.live_server = sr.server; renderLiveServerCard(sr.server); }
+      if (rr?.ok) { STATE.live_rpc = rr.rpc; renderRpcStatus(rr.rpc); }
+    } catch {}
+  }, 4000);
 });

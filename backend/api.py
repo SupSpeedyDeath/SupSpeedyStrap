@@ -1,6 +1,13 @@
-import json, base64, shutil, webbrowser, webview
+import os
+import sys
+import json
+import ctypes
+import base64
+import shutil
+import webbrowser
+import webview
 from pathlib import Path
-from .config import ConfigManager, detect_windows_theme, detect_windows_language, APP_VERSION, get_data_dir
+from .config import ConfigManager, detect_windows_theme, detect_windows_language, APP_VERSION, get_data_dir, DEFAULT_CONFIG
 from .rust_bridge import RustCoreBridge
 from .roblox import RobloxManager
 from .mods import MOD_PACKS, SHADER_PRESETS
@@ -8,6 +15,9 @@ from .network_hub import RobloxNetworkHub
 from .translator import translate_text, ocr_and_translate_chat
 from .automation import arrange_roblox_grid, enumerate_roblox_windows
 from .hub_extras import lookup_place_info, inspect_roblox_user, check_roblox_update_radar, create_desktop_game_shortcut
+from .discord_rpc import DiscordRPCClient
+from .fps_etw import is_user_admin
+
 
 class SupSpeedyAPI:
     def __init__(self):
@@ -16,25 +26,75 @@ class SupSpeedyAPI:
         self.roblox = RobloxManager(self.cfg, self.rust)
         self.net = RobloxNetworkHub()
         self._window = None
-        if self.cfg.data["launch"].get("multi_instance", False): self.rust.enable_multi_instance()
-        if self.cfg.data.get("overlays", {}).get("daemon_enabled", False): self.roblox.start_overlay_daemon()
+        if self.cfg.data["launch"].get("multi_instance", False):
+            self.rust.enable_multi_instance()
+        if self.cfg.data.get("overlays", {}).get("daemon_enabled", False):
+            self.roblox.start_overlay_daemon()
 
-    def attach_window(self, window): self._window = window
+    def attach_window(self, window):
+        self._window = window
+
+    def toggle_fullscreen(self) -> dict:
+        if self._window:
+            try:
+                self._window.toggle_fullscreen()
+                return {"ok": True}
+            except Exception as e:
+                return {"ok": False, "error": str(e)}
+        return {"ok": False}
+
+    def relaunch_as_admin(self) -> dict:
+        """Restarts SupSpeedyStrap with Administrator rights (needed for Windows DXGI ETW real FPS)."""
+        if os.name != "nt":
+            return {"ok": False, "error": "Только Windows"}
+        try:
+            self.roblox.stop_overlay_daemon()
+            if getattr(sys, "frozen", False):
+                exe, params = sys.executable, "--settings"
+            else:
+                exe = sys.executable
+                params = f'"{Path(__file__).resolve().parent.parent / "main.py"}" --settings'
+            ret = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, params, None, 1)
+            if int(ret) > 32:
+                try:
+                    if self._window: self._window.destroy()
+                except Exception:
+                    pass
+                return {"ok": True}
+            return {"ok": False, "error": "Отменено пользователем (UAC)."}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
 
     def _read_live_server(self) -> dict:
         p = get_data_dir() / "live_server.json"
         if p.exists():
             try: return json.loads(p.read_text(encoding="utf-8"))
             except Exception: pass
-        return self.net.poll_log()[2]
+        return self.net.poll_log(roblox_running=bool(enumerate_roblox_windows()))[2]
+
+    def _read_live_rpc(self) -> dict:
+        p = get_data_dir() / "live_rpc.json"
+        if p.exists():
+            try: return json.loads(p.read_text(encoding="utf-8"))
+            except Exception: pass
+        cid = (self.cfg.data.get("discord_rpc", {}).get("client_id") or "").strip()
+        if not self.cfg.data.get("discord_rpc", {}).get("enabled"):
+            return {"connected": False, "code": "idle", "message": "Выключено"}
+        if not cid:
+            return {"connected": False, "code": "no_client_id", "message": "Вставь свой Client ID из Discord Developer Portal"}
+        return {"connected": False, "code": "waiting", "message": "Запусти оверлей-движок или Roblox для подключения"}
 
     def get_initial_state(self) -> dict:
         installs = self.roblox.find_installations()
         pdir = Path(installs["player_dir"]) if installs["player_found"] else None
         return {
-            "app_version": APP_VERSION, "config": self.cfg.data,
-            "system_theme": detect_windows_theme(), "system_language": detect_windows_language(),
-            "rust": self.rust.status(), "roblox": installs,
+            "app_version": APP_VERSION,
+            "is_admin": is_user_admin(),
+            "config": self.cfg.data,
+            "system_theme": detect_windows_theme(),
+            "system_language": detect_windows_language(),
+            "rust": self.rust.status(),
+            "roblox": installs,
             "protocol_registered": self.roblox.is_protocol_registered(),
             "overlay_running": self.roblox.is_overlay_daemon_running(),
             "avatar_status": self.roblox.avatar_mods.get_status(pdir),
@@ -43,8 +103,10 @@ class SupSpeedyAPI:
             "basic_settings_disk": self.roblox.basic_settings.read_current(),
             "gallery": self.roblox.asset_mods.get_gallery_catalog(),
             "live_server": self._read_live_server(),
+            "live_rpc": self._read_live_rpc(),
         }
 
+    # --- UI / Theme / Splash ---
     def update_ui(self, values: dict) -> dict:
         self.cfg.update_section("ui", values); return {"ok": True, "ui": self.cfg.data["ui"]}
 
@@ -52,8 +114,7 @@ class SupSpeedyAPI:
         if not self._window: return {"ok": False}
         res = self._window.create_file_dialog(webview.OPEN_DIALOG, file_types=("Images & GIF (*.png;*.jpg;*.jpeg;*.webp;*.gif)", "All files (*.*)"))
         if not res: return {"ok": False, "cancelled": True}
-        fp = Path(res[0])
-        ext = fp.suffix.lower().lstrip(".")
+        fp = Path(res[0]); ext = fp.suffix.lower().lstrip(".")
         mime = "image/jpeg" if ext in ("jpg", "jpeg") else f"image/{ext or 'png'}"
         data_url = f"data:{mime};base64,{base64.b64encode(fp.read_bytes()).decode('ascii')}"
         self.cfg.update_section("ui", {"custom_bg": data_url})
@@ -92,12 +153,20 @@ class SupSpeedyAPI:
     def repair_roblox(self) -> dict: return self.roblox.repair_roblox()
     def trim_ram(self) -> dict: return self.roblox.trim_running_roblox_ram()
 
+    # --- Overlays Engine (Item 6: Top-left (0, 0) on enable, NO auto Ghost Mode!) ---
     def set_overlay_daemon(self, enable: bool) -> dict:
         self.cfg.update_section("overlays", {"daemon_enabled": bool(enable)})
         res = self.roblox.start_overlay_daemon() if enable else self.roblox.stop_overlay_daemon()
         return {"ok": True, "running": res.get("running", False)}
 
     def update_overlays(self, values: dict) -> dict:
+        # Check if HUD / Keystrokes / Music is transitioning from False -> True -> snap to top-left (0, 0)!
+        cur_ov = self.cfg.data["overlays"]
+        for k in ("hud", "keystrokes", "music"):
+            if isinstance(values.get(k), dict) and values[k].get("enabled") is True and not cur_ov.get(k, {}).get("enabled", False):
+                values[k]["x"] = 0
+                values[k]["y"] = 0
+
         self.cfg.update_section("overlays", values)
         ov = self.cfg.data["overlays"]
         if any(ov.get(k, {}).get("enabled") for k in ("hud", "keystrokes", "music", "crosshair")) and not self.roblox.is_overlay_daemon_running():
@@ -105,6 +174,7 @@ class SupSpeedyAPI:
             self.roblox.start_overlay_daemon()
         return {"ok": True, "overlays": self.cfg.data["overlays"], "overlay_running": self.roblox.is_overlay_daemon_running()}
 
+    # --- Shaders ---
     def update_shaders(self, values: dict) -> dict:
         preset = values.get("preset")
         if preset and preset in SHADER_PRESETS and preset != "custom":
@@ -125,22 +195,44 @@ class SupSpeedyAPI:
         self.rust.reset_gamma_ramp(); self.cfg.update_section("shaders", {"enabled": False, "preset": "off"})
         return {"ok": True, "shaders": self.cfg.data["shaders"]}
 
+    # --- Global Hotkeys (Separate Tab, Empty by default, Reset All) ---
     def update_hotkeys(self, values: dict) -> dict:
         self.cfg.update_section("hotkeys", values); return {"ok": True, "hotkeys": self.cfg.data["hotkeys"]}
 
-    def get_live_server(self) -> dict: return {"ok": True, "server": self._read_live_server()}
+    def reset_all_hotkeys(self) -> dict:
+        empty = {k: "" for k in DEFAULT_CONFIG["hotkeys"]}
+        self.cfg.data["hotkeys"] = empty
+        self.cfg.save()
+        return {"ok": True, "hotkeys": empty}
+
+    # --- Network / Voidstrap Server Join Card ---
+    def get_live_server(self) -> dict:
+        return {"ok": True, "server": self._read_live_server()}
+
     def update_network(self, values: dict) -> dict:
         self.cfg.update_section("network", values); return {"ok": True, "network": self.cfg.data["network"]}
-    def find_public_servers(self, place_id: int, sort_order: str = "Asc") -> dict: return self.net.find_servers(int(place_id), sort_order=sort_order)
+
+    def test_server_toast(self) -> dict:
+        if not self.roblox.is_overlay_daemon_running():
+            self.cfg.update_section("overlays", {"daemon_enabled": True})
+            self.roblox.start_overlay_daemon()
+        (get_data_dir() / "overlay_daemon.cmd").write_text("test_server_toast", encoding="utf-8")
+        return {"ok": True}
+
+    def find_public_servers(self, place_id: int, sort_order: str = "Asc") -> dict:
+        return self.net.find_servers(int(place_id), sort_order=sort_order)
+
     def quick_rejoin(self, new_server: bool = False) -> dict:
         srv = self._read_live_server()
         pid = int(srv.get("place_id") or 0)
         if not pid: return {"ok": False, "error": "Сначала зайди в любой плейс Roblox."}
         return self.roblox.launch_place(pid, "" if new_server else str(srv.get("job_id") or ""))
+
     def get_invite_link(self) -> dict:
         srv = self._read_live_server()
         return self.net.get_invite_links(srv.get("place_id"), srv.get("job_id"))
 
+    # --- Translator ---
     def update_translator(self, values: dict) -> dict:
         self.cfg.update_section("translator", values); return {"ok": True, "translator": self.cfg.data["translator"]}
     def translate_quick(self, text: str, target_lang: str = "en", slang_mode: bool = True) -> dict:
@@ -149,6 +241,7 @@ class SupSpeedyAPI:
         tr = self.cfg.data.get("translator", {})
         return ocr_and_translate_chat(tr.get("ocr_region", {}), tr.get("incoming_lang", "ru"))
 
+    # --- Macros (Wallhop + Autoclicker + Custom) ---
     def update_automation(self, values: dict) -> dict:
         self.cfg.update_section("automation", values)
         auto = self.cfg.data["automation"]
@@ -158,16 +251,34 @@ class SupSpeedyAPI:
 
     def save_macros_list(self, macros: list) -> dict:
         self.cfg.data["automation"]["macros"] = list(macros); self.cfg.save()
-        return {"ok": True, "macros": self.cfg.data["automation"]["macros"]}
+        if any(m.get("enabled") for m in macros) and not self.roblox.is_overlay_daemon_running():
+            self.cfg.update_section("overlays", {"daemon_enabled": True}); self.roblox.start_overlay_daemon()
+        return {"ok": True, "macros": self.cfg.data["automation"]["macros"], "overlay_running": self.roblox.is_overlay_daemon_running()}
+
     def arrange_window_grid(self, layout: str) -> dict: return arrange_roblox_grid(layout, self.rust)
     def get_roblox_window_count(self) -> dict: return {"ok": True, "count": len(enumerate_roblox_windows())}
+
+    # --- Discord RPC (Custom Client ID + Live Status + Test!) ---
+    def get_live_rpc_status(self) -> dict:
+        return {"ok": True, "rpc": self._read_live_rpc()}
 
     def update_discord_rpc(self, values: dict) -> dict:
         self.cfg.update_section("discord_rpc", values)
         if self.cfg.data["discord_rpc"].get("enabled") and not self.roblox.is_overlay_daemon_running():
             self.cfg.update_section("overlays", {"daemon_enabled": True}); self.roblox.start_overlay_daemon()
-        return {"ok": True, "discord_rpc": self.cfg.data["discord_rpc"]}
+        return {"ok": True, "discord_rpc": self.cfg.data["discord_rpc"], "live_rpc": self._read_live_rpc()}
 
+    def test_discord_rpc(self, client_id: str = None) -> dict:
+        cid = (client_id if client_id is not None else self.cfg.data["discord_rpc"].get("client_id", "")).strip()
+        if client_id is not None:
+            self.cfg.update_section("discord_rpc", {"client_id": cid})
+        cli = DiscordRPCClient(cid)
+        ok = cli.update("SupSpeedyStrap v4.0", self.cfg.data["discord_rpc"].get("custom_state") or "Тест подключения RPC", force=True)
+        st = dict(cli.status)
+        cli.close()
+        return {"ok": ok, "status": st}
+
+    # --- Quick Hub, Skins (with Robux prices!), Radar ---
     def add_favorite_game(self, place_id: int, custom_note: str = "") -> dict:
         info = lookup_place_info(int(place_id))
         name = info["name"] if info.get("ok") else f"Place {place_id}"
@@ -182,13 +293,16 @@ class SupSpeedyAPI:
         return {"ok": True, "favorites": favs}
 
     def create_game_shortcut(self, name: str, place_id: int) -> dict: return create_desktop_game_shortcut(name, int(place_id))
+
     def save_hub_list(self, list_key: str, items: list) -> dict:
         if list_key not in ("game_profiles", "vip_servers", "alts", "favorites"): return {"ok": False, "error": "Invalid list key"}
         self.cfg.data["quick_hub"][list_key] = list(items); self.cfg.save()
         return {"ok": True, list_key: self.cfg.data["quick_hub"][list_key]}
+
     def inspect_skin(self, query: str) -> dict: return inspect_roblox_user(query)
     def check_update_radar(self) -> dict: return check_roblox_update_radar(self.roblox.find_installations().get("player_version", ""))
 
+    # --- Asset Mods / Avatar Mods / Basic Settings ---
     def apply_mod_item(self, mod_type: str, item_id: str) -> dict:
         pdir = self.roblox.get_player_dir()
         if mod_type in ("cursor", "skybox", "death_sound", "font", "smooth_plastic"):
@@ -261,12 +375,12 @@ class SupSpeedyAPI:
         ar = self.roblox.basic_settings.apply(self.cfg.data["basic_settings"])
         return {"ok": True, "applied_to_disk": ar.get("ok", False), "detail": ar}
 
+    # --- FastFlags + Doctor + Unrestricted Raw FastFlags + File Import ---
     def set_fastflags_preset(self, preset_name: str) -> dict:
         presets = self.roblox.fastflags.get_presets()
         if preset_name not in presets and preset_name != "custom": return {"ok": False, "error": "Unknown preset"}
         self.cfg.update_section("fastflags", {"preset": preset_name, "enabled_flags": dict(presets.get(preset_name, {}))})
-        pdir = self.roblox.get_player_dir()
-        if pdir: self.roblox.fastflags.apply_to_roblox(pdir, self.roblox.get_active_flags(), stealth_mode=self.cfg.data["launch"].get("stealth_mode", False))
+        self.roblox.apply_current_fastflags()
         return {"ok": True, "fastflags": self.cfg.data["fastflags"]}
 
     def update_fastflag_value(self, flag_name: str, value) -> dict:
@@ -274,17 +388,39 @@ class SupSpeedyAPI:
         if value is None: enabled.pop(flag_name, None)
         else: enabled[flag_name] = value
         self.cfg.update_section("fastflags", {"preset": "custom", "enabled_flags": enabled})
-        pdir = self.roblox.get_player_dir()
-        if pdir: self.roblox.fastflags.apply_to_roblox(pdir, self.roblox.get_active_flags(), stealth_mode=self.cfg.data["launch"].get("stealth_mode", False))
+        self.roblox.apply_current_fastflags()
         return {"ok": True, "fastflags": self.cfg.data["fastflags"]}
 
     def run_config_doctor(self, raw_json: str, apply_cleaned: bool = False) -> dict:
         rep = self.roblox.fastflags.auto_fix_json(raw_json, allow_studio_all=bool(self.cfg.data["launch"].get("studio_mode", False)))
         if apply_cleaned and rep.get("ok"):
             self.cfg.update_section("fastflags", {"preset": "custom", "custom_json": rep["valid_flags"]})
-            pdir = self.roblox.get_player_dir()
-            if pdir: self.roblox.fastflags.apply_to_roblox(pdir, self.roblox.get_active_flags(), stealth_mode=self.cfg.data["launch"].get("stealth_mode", False))
+            self.roblox.apply_current_fastflags()
         return rep
+
+    def apply_raw_fastflags(self, raw_text: str, enable: bool = True) -> dict:
+        parsed = self.roblox.fastflags.parse_raw_json(raw_text)
+        if not parsed.get("ok"):
+            return parsed
+        self.cfg.update_section("fastflags", {"raw_json": parsed["flags"], "raw_enabled": bool(enable)})
+        disk_res = self.roblox.apply_current_fastflags()
+        return {"ok": True, "count": parsed["count"], "flags": parsed["flags"], "raw_enabled": bool(enable), "disk": disk_res}
+
+    def clear_raw_fastflags(self) -> dict:
+        self.cfg.update_section("fastflags", {"raw_json": {}, "raw_enabled": False})
+        self.roblox.apply_current_fastflags()
+        return {"ok": True}
+
+    def import_fastflags_file(self) -> dict:
+        if not self._window: return {"ok": False}
+        res = self._window.create_file_dialog(webview.OPEN_DIALOG, file_types=("FastFlags JSON (*.json;*.txt)", "All files (*.*)"))
+        if not res: return {"ok": False, "cancelled": True}
+        try:
+            fp = Path(res[0])
+            text = fp.read_text(encoding="utf-8", errors="ignore")
+            return {"ok": True, "filename": fp.name, "content": text}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
 
     def export_bundle(self) -> dict:
         if not self._window: return {"ok": False}

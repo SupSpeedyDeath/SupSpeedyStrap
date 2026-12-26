@@ -7,10 +7,12 @@ from .basic_settings import BasicSettingsEditor
 from .mods import AssetModManager, SHADER_PRESETS
 from .rust_bridge import RustCoreBridge
 
+
 def get_self_command(extra_args: list) -> list:
     if getattr(sys, "frozen", False):
         return [sys.executable] + extra_args
     return [sys.executable, str(Path(__file__).resolve().parent.parent / "main.py")] + extra_args
+
 
 class RobloxManager:
     def __init__(self, cfg: ConfigManager, rust: RustCoreBridge):
@@ -47,13 +49,28 @@ class RobloxManager:
 
     def get_active_flags(self, override_preset: str = None) -> dict:
         ff_cfg = self.cfg.data["fastflags"]
-        preset = override_preset or ff_cfg.get("preset", "esports")
+        preset = override_preset or ff_cfg.get("preset", "default")
         presets = self.fastflags.get_presets()
         merged = dict(presets.get(preset, {}))
         if not override_preset:
             merged.update(ff_cfg.get("enabled_flags", {}))
             merged.update(ff_cfg.get("custom_json", {}))
         return merged
+
+    def get_active_raw_flags(self) -> dict:
+        ff_cfg = self.cfg.data["fastflags"]
+        if ff_cfg.get("raw_enabled") and isinstance(ff_cfg.get("raw_json"), dict):
+            return dict(ff_cfg["raw_json"])
+        return {}
+
+    def apply_current_fastflags(self, override_preset: str = None) -> dict:
+        pdir = self.get_player_dir()
+        if not pdir:
+            return {"ok": False, "error": "Roblox не найден."}
+        stealth = bool(self.cfg.data["launch"].get("stealth_mode", False))
+        safe = {} if stealth else self.get_active_flags(override_preset=override_preset)
+        raw = {} if stealth else self.get_active_raw_flags()
+        return self.fastflags.apply_to_roblox(pdir, safe, stealth_mode=stealth, raw_flags=raw)
 
     def _apply_matching_game_profile(self, launch_uri: str = None):
         if not launch_uri: return None
@@ -109,13 +126,12 @@ class RobloxManager:
             self.asset_mods.apply_all_from_config(pdir, mods_cfg)
         self.cfg.update_section("launch", {"last_version_hash": pdir.name})
         self.basic_settings.apply(self.cfg.data["basic_settings"])
-        self.fastflags.apply_to_roblox(pdir, {} if stealth else self.get_active_flags(override_preset=override_preset), stealth_mode=stealth)
+        self.apply_current_fastflags(override_preset=override_preset)
         if launch_cfg.get("multi_instance", False): self.rust.enable_multi_instance()
         else: self.rust.disable_multi_instance()
 
-        ov, sh, auto, rpc, net = self.cfg.data.get("overlays", {}), self.cfg.data.get("shaders", {}), self.cfg.data.get("automation", {}), self.cfg.data.get("discord_rpc", {}), self.cfg.data.get("network", {})
-        if any([ov.get("daemon_enabled"), ov.get("hud",{}).get("enabled"), ov.get("keystrokes",{}).get("enabled"), ov.get("music",{}).get("enabled"), ov.get("crosshair",{}).get("enabled"), sh.get("enabled"), auto.get("anti_afk_enabled"), auto.get("autoclicker",{}).get("enabled"), rpc.get("enabled"), net.get("server_toast_enabled")]):
-            self.start_overlay_daemon()
+        # Stage 4 Item 4: ALWAYS start daemon when Roblox launches so SupSpeedyStrap appears in System Tray!
+        self.start_overlay_daemon()
         return {"ok": True, "player_dir": str(pdir), "stealth": stealth}
 
     def launch_roblox_prepared(self, prep: dict, launch_uri: str = None) -> dict:
