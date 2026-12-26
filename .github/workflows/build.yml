@@ -1,0 +1,75 @@
+name: Build SupSpeedyStrap (Windows Installer + Portable)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Rust Micro-Core (ssstrap_core.dll)
+        shell: pwsh
+        run: |
+          cd rust_core
+          cargo build --release
+          cd ..
+          Copy-Item "rust_core\target\release\ssstrap_core.dll" -Destination "ssstrap_core.dll" -Force
+          Get-Item "ssstrap_core.dll" | Select-Object Name, Length
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies & PyInstaller
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Package SupSpeedyStrap with PyInstaller
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --onedir --windowed `
+            --name "SupSpeedyStrap" `
+            --icon "assets\icon.ico" `
+            --add-data "ui;ui" `
+            --add-data "assets;assets" `
+            --add-binary "ssstrap_core.dll;." `
+            --collect-all "webview" `
+            --collect-all "clr_loader" `
+            --hidden-import "clr" `
+            main.py
+
+      - name: Create Portable ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "release_out" | Out-Null
+          Compress-Archive -Path "dist\SupSpeedyStrap\*" -DestinationPath "release_out\SupSpeedyStrap_Portable.zip" -Force
+
+      - name: Build Windows Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc "installer\setup.iss"
+
+      - name: Upload SupSpeedyStrap Installer & Portable Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SupSpeedyStrap-Windows-v1.0-Stage1
+          path: |
+            release_out/SupSpeedyStrap_Setup.exe
+            release_out/SupSpeedyStrap_Portable.zip
+          retention-days: 30
