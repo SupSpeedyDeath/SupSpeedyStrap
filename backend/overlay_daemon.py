@@ -1,164 +1,165 @@
-"""
-SupSpeedyStrap Ultra-Lightweight Overlay Engine (--overlay-daemon)
-Runs in an isolated low-overhead process (<10 MB RAM, ~0.2% CPU):
-- Mini-HUD + FPS Lab (DWM FPS, 1% Low stutters, Ping, Session Timer, Clock)
-- Keystrokes HUD (WASD, Space, LMB/RMB, live CPS via Rust bitmask)
-- Music Mini-Player (Spotify / Yandex Music SMTC, Cover Art, Synced Lyrics, Ghost Mode)
-- Custom Crosshair Overlay (always click-through, centered)
-- Safe External Post-FX Shaders (Hardware Gamma LUT + optional click-through tint/VHS)
-- Global Hotkeys (F6-F11) via Rust micro-core
-"""
-
-import os
-import io
-import sys
-import time
-import json
-import atexit
-import socket
-import ctypes
-import threading
+import os, sys, time, json, atexit, socket, ctypes, threading
 from collections import deque
-from pathlib import Path
-
 import tkinter as tk
-
-try:
-    from PIL import Image, ImageDraw, ImageTk
-    HAS_PIL = True
-except Exception:
-    HAS_PIL = False
+from PIL import ImageTk
 
 from .config import ConfigManager, get_data_dir
 from .rust_bridge import RustCoreBridge
 from .mods import SHADER_PRESETS
 from .music_smtc import MusicSMTCWatcher
-
-
-class DwmFpsMeter:
-    """Zero-injection FPS & 1% Low telemetry via Windows DWM timing + frame deltas."""
-
-    def __init__(self):
-        self.fps = 60
-        self.low_1pct = 60
-        self._deltas = deque(maxlen=120)
-        self._last_t = time.perf_counter()
-        self._last_present = 0
-        self._has_dwm = False
-        self._dwmapi = None
-        if os.name == "nt":
-            try:
-                self._dwmapi = ctypes.windll.dwmapi
-                self._has_dwm = True
-            except Exception:
-                pass
-
-    def sample(self):
-        now = time.perf_counter()
-        dt = now - self._last_t
-        self._last_t = now
-        if dt <= 0:
-            return
-        # Estimate display compositor refresh / frame pacing cleanly without injecting into Roblox
-        if self._has_dwm:
-            try:
-                class DWM_TIMING_INFO(ctypes.Structure):
-                    _fields_ = [
-                        ("cbSize", ctypes.c_uint32),
-                        ("rateRefreshNum", ctypes.c_uint32),
-                        ("rateRefreshDen", ctypes.c_uint32),
-                        ("qpcRefreshPeriod", ctypes.c_uint64),
-                        ("rateComposeNum", ctypes.c_uint32),
-                        ("rateComposeDen", ctypes.c_uint32),
-                        ("qpcVBlank", ctypes.c_uint64),
-                        ("cRefresh", ctypes.c_uint64),
-                        ("cDXRefresh", ctypes.c_uint32),
-                        ("qpcCompose", ctypes.c_uint64),
-                        ("cFrame", ctypes.c_uint64),
-                        ("cDXPresent", ctypes.c_uint32),
-                        ("cRefreshFrame", ctypes.c_uint64),
-                        ("cFrameSubmitted", ctypes.c_uint64),
-                        ("cDXPresentSubmitted", ctypes.c_uint32),
-                        ("cFrameConfirmed", ctypes.c_uint64),
-                        ("cDXPresentConfirmed", ctypes.c_uint32),
-                        ("cRefreshConfirmed", ctypes.c_uint64),
-                        ("cDXRefreshConfirmed", ctypes.c_uint32),
-                        ("cFramesLate", ctypes.c_uint64),
-                        ("cFramesOutstanding", ctypes.c_uint32),
-                        ("cFrameDisplayed", ctypes.c_uint64),
-                        ("qpcFrameDisplayed", ctypes.c_uint64),
-                        ("cRefreshFrameDisplayed", ctypes.c_uint64),
-                        ("cFrameComplete", ctypes.c_uint64),
-                        ("qpcFrameComplete", ctypes.c_uint64),
-                        ("cFramePending", ctypes.c_uint64),
-                        ("qpcFramePending", ctypes.c_uint64),
-                        ("cFramesDisplayed", ctypes.c_uint64),
-                        ("cFramesComplete", ctypes.c_uint64),
-                        ("cFramesPending", ctypes.c_uint64),
-                        ("cFramesAvailable", ctypes.c_uint64),
-                        ("cFramesDropped", ctypes.c_uint64),
-                        ("cFramesMissed", ctypes.c_uint64),
-                        ("cRefreshNextDisplayed", ctypes.c_uint64),
-                        ("cRefreshNextPresented", ctypes.c_uint64),
-                        ("cRefreshesDisplayed", ctypes.c_uint64),
-                        ("cRefreshesPresented", ctypes.c_uint64),
-                        ("cRefreshStarted", ctypes.c_uint64),
-                        ("cPixelsReceived", ctypes.c_uint64),
-                        ("cPixelsDrawn", ctypes.c_uint64),
-                        ("cBuffersEmpty", ctypes.c_uint64),
-                    ]
-                info = DWM_TIMING_INFO()
-                info.cbSize = ctypes.sizeof(DWM_TIMING_INFO)
-                if self._dwmapi.DwmGetCompositionTimingInfo(0, ctypes.byref(info)) == 0:
-                    c_frame = int(info.cRefresh)
-                    if self._last_present > 0 and c_frame > self._last_present:
-                        frames = c_frame - self._last_present
-                        inst_fps = max(1.0, min(999.0, frames / dt))
-                        self._deltas.append(inst_fps)
-                    self._last_present = c_frame
-            except Exception:
-                pass
-
-        if self._deltas:
-            avg_fps = sum(self._deltas) / len(self._deltas)
-            sorted_f = sorted(self._deltas)
-            idx_1 = max(0, int(len(sorted_f) * 0.05) - 1)
-            self.fps = int(round(avg_fps))
-            self.low_1pct = int(round(sorted_f[idx_1]))
-
+from .overlay_renderers import render_music_card, render_keystrokes, render_mini_hud, render_toast_card, rgba_to_premul_bgra
+from .network_hub import RobloxNetworkHub
+from .translator import translate_text, ocr_and_translate_chat
+from .automation import MacroAndAfkRunner
+from .discord_rpc import DiscordRPCClient
 
 def _get_tk_hwnd(win: tk.Toplevel) -> int:
     try:
         win.update_idletasks()
         if os.name == "nt":
-            # Get top-level outer HWND for overrideredirect window
             return ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id()
         return win.winfo_id()
     except Exception:
         return 0
 
+class DwmFpsMeter:
+    def __init__(self):
+        self.fps, self.low_1pct = 60, 60
+        self._deltas = deque(maxlen=120)
+        self._last_t = time.perf_counter()
+        self._last_present = 0
+        self._dwmapi = None
+        if os.name == "nt":
+            try: self._dwmapi = ctypes.windll.dwmapi
+            except Exception: pass
 
-class DraggableOverlayMixin:
-    def _bind_drag(self, win: tk.Toplevel, on_save_pos):
-        self._drag_x = 0
-        self._drag_y = 0
+    def sample(self):
+        now = time.perf_counter()
+        dt = now - self._last_t
+        self._last_t = now
+        if dt <= 0: return
+        if self._dwmapi:
+            try:
+                class DWM_TIMING_INFO(ctypes.Structure):
+                    _fields_ = [
+                        ("cbSize", ctypes.c_uint32), ("rateRefreshNum", ctypes.c_uint32), ("rateRefreshDen", ctypes.c_uint32),
+                        ("qpcRefreshPeriod", ctypes.c_uint64), ("rateComposeNum", ctypes.c_uint32), ("rateComposeDen", ctypes.c_uint32),
+                        ("qpcVBlank", ctypes.c_uint64), ("cRefresh", ctypes.c_uint64), ("cDXRefresh", ctypes.c_uint32),
+                        ("qpcCompose", ctypes.c_uint64), ("cFrame", ctypes.c_uint64), ("cDXPresent", ctypes.c_uint32),
+                        ("cRefreshFrame", ctypes.c_uint64), ("cFrameSubmitted", ctypes.c_uint64), ("cDXPresentSubmitted", ctypes.c_uint32),
+                        ("cFrameConfirmed", ctypes.c_uint64), ("cDXPresentConfirmed", ctypes.c_uint32), ("cRefreshConfirmed", ctypes.c_uint64),
+                        ("cDXRefreshConfirmed", ctypes.c_uint32), ("cFramesLate", ctypes.c_uint64), ("cFramesOutstanding", ctypes.c_uint32),
+                        ("cFrameDisplayed", ctypes.c_uint64), ("qpcFrameDisplayed", ctypes.c_uint64), ("cRefreshFrameDisplayed", ctypes.c_uint64),
+                        ("cFrameComplete", ctypes.c_uint64), ("qpcFrameComplete", ctypes.c_uint64), ("cFramePending", ctypes.c_uint64),
+                        ("qpcFramePending", ctypes.c_uint64), ("cFramesDisplayed", ctypes.c_uint64), ("cFramesComplete", ctypes.c_uint64),
+                        ("cFramesPending", ctypes.c_uint64), ("cFramesAvailable", ctypes.c_uint64), ("cFramesDropped", ctypes.c_uint64),
+                        ("cFramesMissed", ctypes.c_uint64), ("cRefreshNextDisplayed", ctypes.c_uint64), ("cRefreshNextPresented", ctypes.c_uint64),
+                        ("cRefreshesDisplayed", ctypes.c_uint64), ("cRefreshesPresented", ctypes.c_uint64), ("cRefreshStarted", ctypes.c_uint64),
+                        ("cPixelsReceived", ctypes.c_uint64), ("cPixelsDrawn", ctypes.c_uint64), ("cBuffersEmpty", ctypes.c_uint64),
+                    ]
+                info = DWM_TIMING_INFO()
+                info.cbSize = ctypes.sizeof(DWM_TIMING_INFO)
+                if self._dwmapi.DwmGetCompositionTimingInfo(0, ctypes.byref(info)) == 0:
+                    cf = int(info.cRefresh)
+                    if self._last_present > 0 and cf > self._last_present:
+                        self._deltas.append(max(1.0, min(999.0, (cf - self._last_present) / dt)))
+                    self._last_present = cf
+            except Exception:
+                pass
+        if self._deltas:
+            sorted_f = sorted(self._deltas)
+            self.fps = int(round(sum(self._deltas) / len(self._deltas)))
+            self.low_1pct = int(round(sorted_f[max(0, int(len(sorted_f) * 0.05) - 1)]))
 
-        def start_drag(ev):
-            self._drag_x = ev.x
-            self._drag_y = ev.y
+class LayeredGlassWindow:
+    def __init__(self, root: tk.Tk, rust: RustCoreBridge, screen_w: int, screen_h: int,
+                 on_save_geom=None, on_action=None, get_scale=None, set_scale=None):
+        self.rust, self.screen_w, self.screen_h = rust, screen_w, screen_h
+        self.on_save_geom, self.on_action, self.get_scale, self.set_scale = on_save_geom, on_action, get_scale, set_scale
+        self.win = tk.Toplevel(root)
+        self.win.overrideredirect(True)
+        self.win.attributes("-topmost", True)
+        self.win.configure(bg="#000000")
+        self.win.withdraw()
+        self.fallback_canvas = tk.Canvas(self.win, bg="#000000", highlightthickness=0)
+        self.fallback_canvas.pack(fill="both", expand=True)
+        self._tk_img = None
+        self.x, self.y, self.w, self.h = 24, 24, 100, 50
+        self.visible, self.ghost_applied, self.hitboxes, self._last_bgra = False, None, {}, None
+        self._mode, self._drag_off_x, self._drag_off_y = None, 0, 0
+        self._resize_start_x, self._resize_start_y, self._resize_start_scale = 0, 0, 1.0
+        self._dirty_render = False
+        for target in (self.win, self.fallback_canvas):
+            target.bind("<ButtonPress-1>", self._on_press)
+            target.bind("<B1-Motion>", self._on_motion)
+            target.bind("<ButtonRelease-1>", self._on_release)
 
-        def do_drag(ev):
-            nx = win.winfo_x() + (ev.x - self._drag_x)
-            ny = win.winfo_y() + (ev.y - self._drag_y)
-            win.geometry(f"+{nx}+{ny}")
+    def clamp_xy(self, x: int, y: int) -> tuple:
+        return (max(0, min(max(0, self.screen_w - self.w), int(x))), max(0, min(max(0, self.screen_h - self.h), int(y))))
 
-        def end_drag(_ev):
-            on_save_pos(win.winfo_x(), win.winfo_y())
+    def _hit_test(self, px: int, py: int):
+        for name, (x1, y1, x2, y2) in self.hitboxes.items():
+            if x1 <= px <= x2 and y1 <= py <= y2:
+                return name
+        return None
 
-        win.bind("<ButtonPress-1>", start_drag)
-        win.bind("<B1-Motion>", do_drag)
-        win.bind("<ButtonRelease-1>", end_drag)
+    def _on_press(self, ev):
+        hit = self._hit_test(ev.x, ev.y)
+        if hit == "resize" and self.get_scale and self.set_scale:
+            self._mode = "resize"
+            self._resize_start_x, self._resize_start_y, self._resize_start_scale = ev.x_root, ev.y_root, float(self.get_scale())
+            return
+        if hit and self.on_action:
+            self._mode = None
+            self.on_action(hit)
+            return
+        self._mode = "drag"
+        self._drag_off_x, self._drag_off_y = ev.x_root - self.x, ev.y_root - self.y
 
+    def _on_motion(self, ev):
+        if self._mode == "drag":
+            nx, ny = self.clamp_xy(ev.x_root - self._drag_off_x, ev.y_root - self._drag_off_y)
+            if nx != self.x or ny != self.y:
+                self.x, self.y = nx, ny
+                self.win.geometry(f"{self.w}x{self.h}+{self.x}+{self.y}")
+                if self._last_bgra:
+                    self.rust.update_layered_rgba(_get_tk_hwnd(self.win), self.x, self.y, self.w, self.h, self._last_bgra)
+        elif self._mode == "resize" and self.set_scale:
+            delta = ((ev.x_root - self._resize_start_x) + (ev.y_root - self._resize_start_y)) / 260.0
+            self.set_scale(round(max(0.65, min(1.65, self._resize_start_scale + delta)), 2))
+            self._dirty_render = True
+
+    def _on_release(self, _ev):
+        if self._mode in ("drag", "resize") and self.on_save_geom:
+            self.x, self.y = self.clamp_xy(self.x, self.y)
+            self.on_save_geom(self.x, self.y, float(self.get_scale()) if self.get_scale else 1.0)
+        self._mode = None
+
+    def show_image(self, pil_img, x: int, y: int, hitboxes: dict, ghost: bool):
+        self.hitboxes = hitboxes or {}
+        self.w, self.h = pil_img.size
+        self.x, self.y = self.clamp_xy(self.x if self._mode == "drag" else x, self.y if self._mode == "drag" else y)
+        if not self.visible:
+            self.win.geometry(f"{self.w}x{self.h}+{self.x}+{self.y}")
+            self.win.deiconify()
+            self.visible, self.ghost_applied = True, None
+        hwnd = _get_tk_hwnd(self.win)
+        bgra = rgba_to_premul_bgra(pil_img)
+        self._last_bgra = bgra
+        if not self.rust.update_layered_rgba(hwnd, self.x, self.y, self.w, self.h, bgra):
+            self.win.geometry(f"{self.w}x{self.h}+{self.x}+{self.y}")
+            self.fallback_canvas.config(width=self.w, height=self.h)
+            self._tk_img = ImageTk.PhotoImage(pil_img)
+            self.fallback_canvas.delete("all")
+            self.fallback_canvas.create_image(0, 0, anchor="nw", image=self._tk_img)
+        if self.ghost_applied != ghost:
+            self.rust.make_window_clickthrough(hwnd, ghost)
+            self.ghost_applied = ghost
+
+    def hide(self):
+        if self.visible:
+            self.win.withdraw()
+            self.visible, self.ghost_applied = False, None
 
 class OverlayDaemon:
     def __init__(self):
@@ -166,57 +167,94 @@ class OverlayDaemon:
         self.rust = RustCoreBridge()
         self.music = MusicSMTCWatcher()
         self.fps_meter = DwmFpsMeter()
+        self.net = RobloxNetworkHub()
+        self.auto = MacroAndAfkRunner(self.rust)
+        self.rpc = DiscordRPCClient()
 
-        self.start_ts = time.time()
-        self.ping_ms = 0
-        self._last_cfg_mtime = 0.0
-        self._running = True
-        self._shader_applied_key = None
-        self._hotkey_prev = {}
-        self._prev_mouse_mask = 0
-        self._lmb_clicks = deque(maxlen=80)
-        self._rmb_clicks = deque(maxlen=80)
-        self._music_cover_tk = None
-        self._last_cover_bytes = b""
+        self.start_ts, self.ping_ms, self._last_cfg_mtime, self._running = time.time(), 0, 0.0, True
+        self._shader_applied_key, self._hotkey_prev, self._prev_mouse_mask = None, {}, 0
+        self._lmb_clicks, self._rmb_clicks = deque(maxlen=80), deque(maxlen=80)
+        self._last_ks_render_key, self._last_hud_render_key = None, None
+        self._toast_until, self._toast_data, self._last_reconnect_ts = 0.0, None, 0.0
 
-        # PID file so main app can check/stop daemon cleanly
-        self.pid_file = get_data_dir() / "overlay_daemon.pid"
-        self.stop_file = get_data_dir() / "overlay_daemon.stop"
+        self.data_dir = get_data_dir()
+        self.pid_file = self.data_dir / "overlay_daemon.pid"
+        self.stop_file = self.data_dir / "overlay_daemon.stop"
+        self.live_srv_file = self.data_dir / "live_server.json"
         if self.stop_file.exists():
             try: self.stop_file.unlink()
             except Exception: pass
         self.pid_file.write_text(str(os.getpid()), encoding="utf-8")
-
         atexit.register(self._cleanup)
 
-        # Hidden root Tk window
         self.root = tk.Tk()
         self.root.withdraw()
-        self.screen_w = self.root.winfo_screenwidth()
-        self.screen_h = self.root.winfo_screenheight()
+        sw, sh = self.rust.get_screen_size()
+        self.screen_w = sw if sw > 0 else self.root.winfo_screenwidth()
+        self.screen_h = sh if sh > 0 else self.root.winfo_screenheight()
 
-        # Build the 5 overlay windows
-        self._build_hud_window()
-        self._build_keystrokes_window()
-        self._build_music_window()
+        self.ov_hud = LayeredGlassWindow(
+            self.root, self.rust, self.screen_w, self.screen_h,
+            on_save_geom=lambda x, y, sc: self._save_ov_geom("hud", x, y, sc),
+            get_scale=lambda: self.cfg.data["overlays"]["hud"].get("scale", 1.0),
+            set_scale=lambda s: self._set_live_scale("hud", s),
+        )
+        self.ov_ks = LayeredGlassWindow(
+            self.root, self.rust, self.screen_w, self.screen_h,
+            on_save_geom=lambda x, y, sc: self._save_ov_geom("keystrokes", x, y, sc),
+            get_scale=lambda: self.cfg.data["overlays"]["keystrokes"].get("scale", 1.0),
+            set_scale=lambda s: self._set_live_scale("keystrokes", s),
+        )
+        self.ov_music = LayeredGlassWindow(
+            self.root, self.rust, self.screen_w, self.screen_h,
+            on_save_geom=lambda x, y, sc: self._save_ov_geom("music", x, y, sc),
+            on_action=self._on_music_action,
+            get_scale=lambda: self.cfg.data["overlays"]["music"].get("scale", 1.0),
+            set_scale=lambda s: self._set_live_scale("music", s),
+        )
+        self.ov_toast = LayeredGlassWindow(self.root, self.rust, self.screen_w, self.screen_h)
         self._build_crosshair_window()
         self._build_shader_tint_window()
 
-        # Background threads (ping + music SMTC polling)
         threading.Thread(target=self._ping_loop, daemon=True).start()
         threading.Thread(target=self._music_loop, daemon=True).start()
+        threading.Thread(target=self._network_log_loop, daemon=True).start()
 
     def _cleanup(self):
         self._running = False
-        try:
-            self.rust.reset_gamma_ramp()
-        except Exception:
-            pass
+        try: self.rust.reset_gamma_ramp()
+        except Exception: pass
+        try: self.rpc.close()
+        except Exception: pass
         try:
             if self.pid_file.exists() and self.pid_file.read_text().strip() == str(os.getpid()):
                 self.pid_file.unlink()
         except Exception:
             pass
+
+    def _set_live_scale(self, key: str, scale: float):
+        self.cfg.data["overlays"][key]["scale"] = round(float(scale), 2)
+        if key == "hud": self._last_hud_render_key = None
+        elif key == "keystrokes": self._last_ks_render_key = None
+
+    def _save_ov_geom(self, key: str, x: int, y: int, scale: float):
+        try:
+            self.cfg.data["overlays"][key].update({"x": int(x), "y": int(y), "scale": round(float(scale), 2)})
+            self.cfg.save()
+        except Exception:
+            pass
+
+    def _on_music_action(self, action: str):
+        if action in ("prev", "toggle", "next"):
+            self.music.send_command(action)
+        elif action == "gear":
+            m = self.cfg.data["overlays"]["music"]
+            m["show_lyrics"] = not bool(m.get("show_lyrics", True))
+            self.cfg.save()
+
+    def push_toast(self, title: str, lines: list, accent: str = "#38bdf8", duration: float = 5.5):
+        self._toast_data = (title, lines, accent)
+        self._toast_until = time.time() + duration
 
     def _ping_loop(self):
         while self._running:
@@ -227,7 +265,7 @@ class OverlayDaemon:
                 self.ping_ms = int((time.perf_counter() - t0) * 1000)
             except Exception:
                 self.ping_ms = 0
-            time.sleep(3.0)
+            time.sleep(2.5)
 
     def _music_loop(self):
         while self._running:
@@ -236,332 +274,201 @@ class OverlayDaemon:
                     self.music.poll()
             except Exception:
                 pass
-            time.sleep(0.75)
+            time.sleep(0.70)
 
-    def _save_widget_pos(self, widget_key: str, x: int, y: int):
-        try:
-            self.cfg.data["overlays"][widget_key]["x"] = int(x)
-            self.cfg.data["overlays"][widget_key]["y"] = int(y)
-            self.cfg.save()
-        except Exception:
-            pass
+    def _network_log_loop(self):
+        while self._running:
+            try:
+                changed, disc_code, srv = self.net.poll_log()
+                try:
+                    tmp = self.live_srv_file.with_suffix(".tmp")
+                    tmp.write_text(json.dumps(srv, ensure_ascii=False), encoding="utf-8")
+                    tmp.replace(self.live_srv_file)
+                except Exception:
+                    pass
+                net_cfg = self.cfg.data.get("network", {})
+                if changed and srv.get("in_game"):
+                    self.start_ts = srv.get("joined_ts") or time.time()
+                    cc = (srv.get("country_code") or "").upper()
+                    bl = [c.upper() for c in net_cfg.get("blacklist_regions", [])]
+                    is_bad = bool(cc and cc in bl and net_cfg.get("auto_warn_blacklist", True))
+                    if net_cfg.get("server_toast_enabled", True):
+                        title = f"⚠️ Чёрный список: {srv['region_label']}" if is_bad else f"🌍 Сервер: {srv['region_label']}"
+                        lines = [
+                            f"Игра: {srv.get('game_name') or srv.get('place_id')}",
+                            f"Пинг: ~{self.ping_ms} ms • Жми F4 для быстрого реджойна" if is_bad else f"Пинг: ~{self.ping_ms} ms • Удачной катки!",
+                        ]
+                        self.push_toast(title, lines, "#f43f5e" if is_bad else "#38bdf8", 6.0)
 
-    # ---------------------------------------------------------
-    # 1. MINI-HUD + FPS LAB WINDOW
-    # ---------------------------------------------------------
-    def _build_hud_window(self):
-        w = tk.Toplevel(self.root)
-        w.overrideredirect(True)
-        w.attributes("-topmost", True)
-        w.configure(bg="#0b0e18")
-        w.withdraw()
+                if disc_code and net_cfg.get("auto_reconnect", False):
+                    if disc_code in net_cfg.get("reconnect_codes", [277, 278, 279]) and srv.get("place_id") and (time.time() - self._last_reconnect_ts > 20):
+                        self._last_reconnect_ts = time.time()
+                        self.push_toast(f"🔄 Авто-реконнект (Код {disc_code})", ["Переподключаемся к серверу..."], "#a855f7", 4.5)
+                        self._rejoin_current(False)
 
-        self.hud_frame = tk.Frame(w, bg="#0b0e18", highlightbackground="#38bdf8", highlightthickness=1, padx=12, pady=8)
-        self.hud_frame.pack(fill="both", expand=True)
+                rpc_cfg = self.cfg.data.get("discord_rpc", {})
+                if rpc_cfg.get("enabled") and not self.cfg.data.get("launch", {}).get("stealth_mode", False):
+                    if srv.get("in_game"):
+                        det = srv.get("game_name") or f"Roblox ({srv.get('place_id')})" if rpc_cfg.get("show_game", True) else "Играет в Roblox"
+                        reg_part = f"🌍 {srv.get('region_label')}" if (rpc_cfg.get("show_region", True) and srv.get("region_label")) else ""
+                        st_custom = rpc_cfg.get("custom_state") or "SupSpeedyStrap v3.0"
+                        self.rpc.update(det, f"{reg_part} • {st_custom}" if reg_part else st_custom, int(srv.get("joined_ts") or self.start_ts) if rpc_cfg.get("show_timer", True) else None)
+                    else:
+                        self.rpc.update("SupSpeedyStrap v3.0", rpc_cfg.get("custom_state") or "В меню лаунчера", None)
+                else:
+                    self.rpc.clear()
+            except Exception:
+                pass
+            time.sleep(2.0)
 
-        self.hud_header = tk.Label(
-            self.hud_frame, text="SUPSPEEDY HUD", fg="#38bdf8", bg="#0b0e18",
-            font=("Segoe UI", 8, "bold"), anchor="w",
-        )
-        self.hud_header.pack(fill="x")
+    def _rejoin_current(self, new_server: bool = False):
+        links = self.net.get_invite_links(job_id="" if new_server else None)
+        if links.get("ok") and os.name == "nt":
+            try: os.startfile(links["deeplink"])
+            except Exception: pass
 
-        self.hud_body = tk.Label(
-            self.hud_frame, text="FPS -- | 1% -- | PING --", fg="#f1f5f9", bg="#0b0e18",
-            font=("Consolas", 10, "bold"), justify="left", anchor="w",
-        )
-        self.hud_body.pack(fill="x", pady=(2, 0))
-
-        DraggableOverlayMixin._bind_drag(self, w, lambda x, y: self._save_widget_pos("hud", x, y))
-        self.win_hud = w
-        self._hud_ghost_applied = None
-
-    # ---------------------------------------------------------
-    # 2. KEYSTROKES HUD (WASD + Space + LMB/RMB + CPS)
-    # ---------------------------------------------------------
-    def _build_keystrokes_window(self):
-        w = tk.Toplevel(self.root)
-        w.overrideredirect(True)
-        w.attributes("-topmost", True)
-        w.configure(bg="#010101")
-        try:
-            w.attributes("-transparentcolor", "#010101")
-        except Exception:
-            pass
-        w.withdraw()
-
-        self.ks_canvas = tk.Canvas(w, width=186, height=196, bg="#010101", highlightthickness=0)
-        self.ks_canvas.pack()
-
-        # Draw key boxes
-        self.ks_items = {}
-        def make_key(key_id, x0, y0, x1, y1, label, font_sz=11):
-            rect = self.ks_canvas.create_rectangle(x0, y0, x1, y1, fill="#111626", outline="#38bdf8", width=1.5)
-            txt = self.ks_canvas.create_text((x0 + x1) // 2, (y0 + y1) // 2, text=label, fill="#e2e8f0", font=("Segoe UI", font_sz, "bold"))
-            self.ks_items[key_id] = (rect, txt)
-
-        # Row 1: W
-        make_key("W", 64, 4, 122, 54, "W")
-        # Row 2: A S D
-        make_key("A", 4, 58, 60, 108, "A")
-        make_key("S", 64, 58, 122, 108, "S")
-        make_key("D", 126, 58, 182, 108, "D")
-        # Row 3: LMB / RMB with CPS
-        make_key("LMB", 4, 112, 91, 154, "LMB\n0 CPS", 8)
-        make_key("RMB", 95, 112, 182, 154, "RMB\n0 CPS", 8)
-        # Row 4: SPACE
-        make_key("SPACE", 4, 158, 182, 192, "━━━ SPACE ━━━", 9)
-
-        DraggableOverlayMixin._bind_drag(self, w, lambda x, y: self._save_widget_pos("keystrokes", x, y))
-        self.win_ks = w
-        self._ks_ghost_applied = None
-
-    # ---------------------------------------------------------
-    # 3. MUSIC MINI-PLAYER OVERLAY (Cover + Lyrics + Ghost Mode)
-    # ---------------------------------------------------------
-    def _build_music_window(self):
-        w = tk.Toplevel(self.root)
-        w.overrideredirect(True)
-        w.attributes("-topmost", True)
-        w.configure(bg="#0c101d")
-        w.withdraw()
-
-        self.mus_frame = tk.Frame(w, bg="#0c101d", highlightbackground="#f43f5e", highlightthickness=1, padx=10, pady=8)
-        self.mus_frame.pack(fill="both", expand=True)
-
-        top_row = tk.Frame(self.mus_frame, bg="#0c101d")
-        top_row.pack(fill="x")
-
-        self.mus_cover_lbl = tk.Label(top_row, bg="#171e31", text="🎵", fg="#f43f5e", font=("Segoe UI", 16), width=3, height=1)
-        self.mus_cover_lbl.pack(side="left", padx=(0, 10))
-
-        info_col = tk.Frame(top_row, bg="#0c101d")
-        info_col.pack(side="left", fill="both", expand=True)
-
-        self.mus_title = tk.Label(info_col, text="Нет трека", fg="#ffffff", bg="#0c101d", font=("Segoe UI", 10, "bold"), anchor="w", width=22)
-        self.mus_title.pack(fill="x")
-
-        self.mus_artist = tk.Label(info_col, text="Включи Spotify / Яндекс.Музыку", fg="#94a3b8", bg="#0c101d", font=("Segoe UI", 8), anchor="w", width=26)
-        self.mus_artist.pack(fill="x")
-
-        self.mus_lyrics = tk.Label(
-            self.mus_frame, text="", fg="#38bdf8", bg="#0c101d",
-            font=("Segoe UI", 8, "italic"), anchor="w", wraplength=260, justify="left",
-        )
-        self.mus_lyrics.pack(fill="x", pady=(6, 0))
-
-        self.mus_controls = tk.Frame(self.mus_frame, bg="#0c101d")
-        self.mus_controls.pack(fill="x", pady=(6, 0))
-        for sym, cmd in [("⏮", "prev"), ("⏯", "toggle"), ("⏭", "next")]:
-            b = tk.Button(
-                self.mus_controls, text=sym, command=lambda c=cmd: self.music.send_command(c),
-                bg="#182036", fg="#f8fafc", relief="flat", bd=0, padx=8, pady=2, font=("Segoe UI", 9),
-                activebackground="#38bdf8", activeforeground="#000",
-            )
-            b.pack(side="left", padx=3)
-        self.mus_ghost_hint = tk.Label(self.mus_controls, text="GHOST", fg="#64748b", bg="#0c101d", font=("Consolas", 7, "bold"))
-        self.mus_ghost_hint.pack(side="right")
-
-        DraggableOverlayMixin._bind_drag(self, w, lambda x, y: self._save_widget_pos("music", x, y))
-        self.win_music = w
-        self._music_ghost_applied = None
-
-    # ---------------------------------------------------------
-    # 4. CUSTOM CROSSHAIR OVERLAY (Always Click-Through)
-    # ---------------------------------------------------------
     def _build_crosshair_window(self):
         w = tk.Toplevel(self.root)
-        w.overrideredirect(True)
-        w.attributes("-topmost", True)
-        w.configure(bg="#010101")
-        try:
-            w.attributes("-transparentcolor", "#010101")
-        except Exception:
-            pass
+        w.overrideredirect(True); w.attributes("-topmost", True); w.configure(bg="#010101")
+        try: w.attributes("-transparentcolor", "#010101")
+        except Exception: pass
         w.withdraw()
-
         self.ch_size = 96
         self.ch_canvas = tk.Canvas(w, width=self.ch_size, height=self.ch_size, bg="#010101", highlightthickness=0)
         self.ch_canvas.pack()
-        cx = (self.screen_w - self.ch_size) // 2
-        cy = (self.screen_h - self.ch_size) // 2
-        w.geometry(f"{self.ch_size}x{self.ch_size}+{cx}+{cy}")
-
-        self.win_ch = w
-        self._last_ch_cfg = None
+        w.geometry(f"{self.ch_size}x{self.ch_size}+{(self.screen_w - self.ch_size)//2}+{(self.screen_h - self.ch_size)//2}")
+        self.win_ch, self._last_ch_cfg = w, None
 
     def _redraw_crosshair(self, ch_cfg: dict):
         key = json.dumps(ch_cfg, sort_keys=True)
-        if key == self._last_ch_cfg:
-            return
+        if key == self._last_ch_cfg: return
         self._last_ch_cfg = key
-
-        c = self.ch_canvas
-        c.delete("all")
-        mid = self.ch_size // 2
-        style = ch_cfg.get("style", "cross_dot")
-        sz = max(2, min(36, int(ch_cfg.get("size", 10))))
-        th = max(1, min(8, int(ch_cfg.get("thickness", 2))))
-        gap = max(0, min(20, int(ch_cfg.get("gap", 4))))
-        col = ch_cfg.get("color", "#38bdf8")
-        outline = bool(ch_cfg.get("outline", True))
-
+        c = self.ch_canvas; c.delete("all")
+        mid, style = self.ch_size // 2, ch_cfg.get("style", "cross_dot")
+        sz, th, gap = max(2, min(36, int(ch_cfg.get("size", 10)))), max(1, min(8, int(ch_cfg.get("thickness", 2)))), max(0, min(20, int(ch_cfg.get("gap", 4))))
+        col, outline = ch_cfg.get("color", "#38bdf8"), bool(ch_cfg.get("outline", True))
         def line_o(x1, y1, x2, y2):
-            if outline:
-                c.create_line(x1, y1, x2, y2, fill="#000000", width=th + 2)
+            if outline: c.create_line(x1, y1, x2, y2, fill="#000000", width=th + 2)
             c.create_line(x1, y1, x2, y2, fill=col, width=th)
-
         if style in ("dot", "cross_dot"):
             r = max(1, th)
-            if outline:
-                c.create_oval(mid - r - 1, mid - r - 1, mid + r + 1, mid + r + 1, fill="#000000", outline="#000000")
-            c.create_oval(mid - r, mid - r, mid + r, mid + r, fill=col, outline=col)
-
+            if outline: c.create_oval(mid-r-1, mid-r-1, mid+r+1, mid+r+1, fill="#000000", outline="#000000")
+            c.create_oval(mid-r, mid-r, mid+r, mid+r, fill=col, outline=col)
         if style in ("cross", "cross_dot"):
-            line_o(mid - gap - sz, mid, mid - gap, mid)
-            line_o(mid + gap, mid, mid + gap + sz, mid)
-            line_o(mid, mid - gap - sz, mid, mid - gap)
-            line_o(mid, mid + gap, mid, mid + gap + sz)
+            line_o(mid-gap-sz, mid, mid-gap, mid); line_o(mid+gap, mid, mid+gap+sz, mid)
+            line_o(mid, mid-gap-sz, mid, mid-gap); line_o(mid, mid+gap, mid, mid+gap+sz)
         elif style == "t_cross":
-            line_o(mid - gap - sz, mid, mid - gap, mid)
-            line_o(mid + gap, mid, mid + gap + sz, mid)
-            line_o(mid, mid + gap, mid, mid + gap + sz)
+            line_o(mid-gap-sz, mid, mid-gap, mid); line_o(mid+gap, mid, mid+gap+sz, mid); line_o(mid, mid+gap, mid, mid+gap+sz)
         elif style == "circle":
             r = max(4, sz)
-            if outline:
-                c.create_oval(mid - r, mid - r, mid + r, mid + r, outline="#000000", width=th + 2)
-            c.create_oval(mid - r, mid - r, mid + r, mid + r, outline=col, width=th)
-
+            if outline: c.create_oval(mid-r, mid-r, mid+r, mid+r, outline="#000000", width=th+2)
+            c.create_oval(mid-r, mid-r, mid+r, mid+r, outline=col, width=th)
         self.win_ch.attributes("-alpha", float(ch_cfg.get("opacity", 0.92)))
 
-    # ---------------------------------------------------------
-    # 5. SAFE POST-FX SHADER TINT / VHS OVERLAY (Always Click-Through)
-    # ---------------------------------------------------------
     def _build_shader_tint_window(self):
         w = tk.Toplevel(self.root)
-        w.overrideredirect(True)
-        w.attributes("-topmost", True)
-        w.geometry(f"{self.screen_w}x{self.screen_h}+0+0")
-        w.configure(bg="#000000")
-        w.withdraw()
+        w.overrideredirect(True); w.attributes("-topmost", True)
+        w.geometry(f"{self.screen_w}x{self.screen_h}+0+0"); w.configure(bg="#000000"); w.withdraw()
         self.shader_canvas = tk.Canvas(w, width=self.screen_w, height=self.screen_h, bg="#000000", highlightthickness=0)
         self.shader_canvas.pack(fill="both", expand=True)
         self.win_shader = w
-        self._shader_tint_key = None
 
     def _apply_shaders(self, sh_cfg: dict, visible: bool):
         enabled = bool(sh_cfg.get("enabled", False)) and visible and sh_cfg.get("preset") != "off"
         if not enabled:
             if self._shader_applied_key != "OFF":
-                self.rust.reset_gamma_ramp()
-                self.win_shader.withdraw()
-                self._shader_applied_key = "OFF"
+                self.rust.reset_gamma_ramp(); self.win_shader.withdraw(); self._shader_applied_key = "OFF"
             return
-
         preset_name = sh_cfg.get("preset", "rtx_glow")
-        params = dict(SHADER_PRESETS.get(preset_name, {})) if preset_name in SHADER_PRESETS else {}
-        if preset_name == "custom" or not params:
-            params = sh_cfg
-
-        key = json.dumps({
-            "g": params.get("gamma", 1.0),
-            "c": params.get("contrast", 1.0),
-            "b": params.get("brightness", 0.0),
-            "r": params.get("r_mul", 1.0),
-            "gm": params.get("g_mul", 1.0),
-            "bm": params.get("b_mul", 1.0),
-            "th": params.get("tint_hex", "#000000"),
-            "ta": params.get("tint_alpha", 0.0),
-            "sc": params.get("scanlines", False),
-        }, sort_keys=True)
-
-        if key == self._shader_applied_key:
-            return
+        params = dict(SHADER_PRESETS.get(preset_name, {})) if (preset_name in SHADER_PRESETS and preset_name != "custom") else sh_cfg
+        key = json.dumps({k: params.get(k) for k in ("gamma","contrast","brightness","r_mul","g_mul","b_mul","tint_hex","tint_alpha","scanlines")}, sort_keys=True)
+        if key == self._shader_applied_key: return
         self._shader_applied_key = key
-
-        # Hardware GPU LUT via Rust core (0% FPS loss!)
-        self.rust.set_gamma_ramp(
-            gamma=float(params.get("gamma", 1.0)),
-            contrast=float(params.get("contrast", 1.0)),
-            brightness=float(params.get("brightness", 0.0)),
-            r_mul=float(params.get("r_mul", 1.0)),
-            g_mul=float(params.get("g_mul", 1.0)),
-            b_mul=float(params.get("b_mul", 1.0)),
-        )
-
-        # Optional lightweight click-through atmospheric tint / VHS scanlines
-        tint_alpha = float(params.get("tint_alpha", 0.0))
-        scanlines = bool(params.get("scanlines", False))
-        if tint_alpha > 0.005 or scanlines:
-            tint_hex = params.get("tint_hex", "#000000")
-            self.win_shader.configure(bg=tint_hex)
-            self.shader_canvas.configure(bg=tint_hex)
-            self.shader_canvas.delete("all")
-            if scanlines:
-                for y in range(0, self.screen_h, 4):
-                    self.shader_canvas.create_line(0, y, self.screen_w, y, fill="#000000", width=1)
-            self.win_shader.attributes("-alpha", max(0.03, min(0.28, tint_alpha)))
+        self.rust.set_gamma_ramp(float(params.get("gamma",1.0)), float(params.get("contrast",1.0)), float(params.get("brightness",0.0)), float(params.get("r_mul",1.0)), float(params.get("g_mul",1.0)), float(params.get("b_mul",1.0)))
+        ta, sc = float(params.get("tint_alpha", 0.0)), bool(params.get("scanlines", False))
+        if ta > 0.005 or sc:
+            th = params.get("tint_hex", "#000000")
+            self.win_shader.configure(bg=th); self.shader_canvas.configure(bg=th); self.shader_canvas.delete("all")
+            if sc:
+                for y in range(0, self.screen_h, 4): self.shader_canvas.create_line(0, y, self.screen_w, y, fill="#000000", width=1)
+            self.win_shader.attributes("-alpha", max(0.03, min(0.28, ta)))
             self.win_shader.deiconify()
             self.rust.make_window_clickthrough(_get_tk_hwnd(self.win_shader), True)
         else:
             self.win_shader.withdraw()
 
-    # ---------------------------------------------------------
-    # HOTKEYS & LIVE LOOP
-    # ---------------------------------------------------------
+    def _hk_translate_outgoing(self):
+        tr_cfg = self.cfg.data.get("translator", {})
+        if not tr_cfg.get("enabled", True): return
+        def worker():
+            try:
+                self.rust.send_key("CTRL", False)
+                self.rust.send_key("A", False); time.sleep(0.02); self.rust.send_key("A", True)
+                self.rust.send_key("C", False); time.sleep(0.03); self.rust.send_key("C", True)
+                self.rust.send_key("CTRL", True)
+                time.sleep(0.08)
+                txt = self.root.clipboard_get()
+                res = translate_text(txt, target_lang=tr_cfg.get("target_lang", "en"), slang_mode=bool(tr_cfg.get("slang_mode", True)))
+                if res.get("ok") and res.get("translated"):
+                    self.root.clipboard_clear(); self.root.clipboard_append(res["translated"]); self.root.update()
+                    time.sleep(0.05)
+                    self.rust.send_key("CTRL", False)
+                    self.rust.send_key("V", False); time.sleep(0.03); self.rust.send_key("V", True)
+                    self.rust.send_key("CTRL", True)
+                    self.push_toast("🌐 Переведено (RU → EN)", [res["translated"]], "#22c55e", 3.5)
+            except Exception:
+                pass
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _hk_translate_ocr(self):
+        tr_cfg = self.cfg.data.get("translator", {})
+        if not tr_cfg.get("enabled", True): return
+        def worker():
+            res = ocr_and_translate_chat(tr_cfg.get("ocr_region", {}), tr_cfg.get("incoming_lang", "ru"))
+            if res.get("ok") and res.get("translated"):
+                self.push_toast("👁️ Перевод чата (OCR)", [ln.strip() for ln in res["translated"].splitlines() if ln.strip()][:4], "#a855f7", 6.5)
+            else:
+                self.push_toast("👁️ OCR Переводчик", [res.get("error", "Текст не найден")], "#f43f5e", 3.5)
+        threading.Thread(target=worker, daemon=True).start()
+
     def _poll_hotkeys(self):
         hk = self.cfg.data.get("hotkeys", {})
-        actions = [
-            ("toggle_hud", self._hk_toggle_hud),
-            ("toggle_keystrokes", self._hk_toggle_ks),
-            ("toggle_music", self._hk_toggle_music),
-            ("toggle_crosshair", self._hk_toggle_ch),
+        for name, fn in [
+            ("toggle_hud", lambda: self._toggle_ov_flag("hud")),
+            ("toggle_keystrokes", lambda: self._toggle_ov_flag("keystrokes")),
+            ("toggle_music", lambda: self._toggle_ov_flag("music")),
+            ("toggle_crosshair", lambda: self._toggle_ov_flag("crosshair")),
             ("cycle_shader", self._hk_cycle_shader),
             ("toggle_ghost", self._hk_toggle_ghost),
-        ]
-        for name, fn in actions:
+            ("translate_out", self._hk_translate_outgoing),
+            ("translate_ocr", self._hk_translate_ocr),
+            ("quick_rejoin", lambda: self._rejoin_current(False)),
+        ]:
             key_str = hk.get(name, "")
-            if not key_str:
-                continue
+            if not key_str: continue
             down = self.rust.is_hotkey_down(key_str)
-            prev = self._hotkey_prev.get(name, False)
+            if down and not self._hotkey_prev.get(name, False): fn()
             self._hotkey_prev[name] = down
-            if down and not prev:
-                fn()
 
-    def _hk_toggle_hud(self):
-        h = self.cfg.data["overlays"]["hud"]
-        h["enabled"] = not h.get("enabled", False)
-        self.cfg.save()
-
-    def _hk_toggle_ks(self):
-        k = self.cfg.data["overlays"]["keystrokes"]
-        k["enabled"] = not k.get("enabled", False)
-        self.cfg.save()
-
-    def _hk_toggle_music(self):
-        m = self.cfg.data["overlays"]["music"]
-        m["enabled"] = not m.get("enabled", False)
-        self.cfg.save()
-
-    def _hk_toggle_ch(self):
-        c = self.cfg.data["overlays"]["crosshair"]
-        c["enabled"] = not c.get("enabled", False)
+    def _toggle_ov_flag(self, key: str):
+        self.cfg.data["overlays"][key]["enabled"] = not bool(self.cfg.data["overlays"][key].get("enabled", False))
         self.cfg.save()
 
     def _hk_cycle_shader(self):
         order = ["off", "rtx_glow", "cyber_crisp", "horror_vhs", "night_vision", "vibrant", "ultra_light"]
         sh = self.cfg.data["shaders"]
         cur = sh.get("preset", "off") if sh.get("enabled") else "off"
-        idx = (order.index(cur) + 1) % len(order) if cur in order else 1
-        nxt = order[idx]
-        sh["preset"] = nxt
-        sh["enabled"] = (nxt != "off")
+        nxt = order[(order.index(cur) + 1) % len(order)] if cur in order else "rtx_glow"
+        sh["preset"], sh["enabled"] = nxt, (nxt != "off")
         self.cfg.save()
+        self.push_toast("🌈 Шейдер переключён", [f"Активный пресет: {nxt}"], "#a855f7", 2.5)
 
     def _hk_toggle_ghost(self):
         ov = self.cfg.data["overlays"]
-        ov["ghost_mode"] = not ov.get("ghost_mode", True)
+        ov["ghost_mode"] = not bool(ov.get("ghost_mode", True))
         self.cfg.save()
+        self._last_hud_render_key = self._last_ks_render_key = None
+        self.push_toast("👻 Режим оверлеев", ["Призрак ВКЛ (клики сквозь)" if ov["ghost_mode"] else "Режим правки! Двигай и меняй размер за угол"], "#38bdf8", 3.0)
 
     def _reload_config_if_changed(self):
         try:
@@ -569,201 +476,103 @@ class OverlayDaemon:
             if mt != self._last_cfg_mtime:
                 self._last_cfg_mtime = mt
                 self.cfg.reload()
+                self._last_hud_render_key = self._last_ks_render_key = None
         except Exception:
             pass
 
     def _tick_fast(self):
-        """60Hz ultra-light tick for Keystrokes + Hotkeys + Stop check."""
         if self.stop_file.exists():
             try: self.stop_file.unlink()
             except Exception: pass
-            self._cleanup()
-            self.root.quit()
-            return
-
+            self._cleanup(); self.root.quit(); return
         self._poll_hotkeys()
-
         ov = self.cfg.data["overlays"]
+        roblox_fg = self.rust.is_roblox_focused()
+        self.auto.tick_fast(self.cfg.data.get("automation", {}), roblox_fg)
+        visible = (not bool(ov.get("only_over_roblox", False))) or roblox_fg
+        global_ghost = bool(ov.get("ghost_mode", True))
         ks_cfg = ov["keystrokes"]
-        if ks_cfg.get("enabled") and self.win_ks.state() == "normal":
-            mask = self.rust.poll_keystrokes()
-            now = time.perf_counter()
-
-            # Track mouse clicks for real CPS
-            lmb_down = bool(mask & (1 << 7))
-            rmb_down = bool(mask & (1 << 8))
-            if lmb_down and not (self._prev_mouse_mask & (1 << 7)):
-                self._lmb_clicks.append(now)
-            if rmb_down and not (self._prev_mouse_mask & (1 << 8)):
-                self._rmb_clicks.append(now)
+        if ks_cfg.get("enabled") and visible:
+            mask, now = self.rust.poll_keystrokes(), time.perf_counter()
+            if (mask & (1 << 7)) and not (self._prev_mouse_mask & (1 << 7)): self._lmb_clicks.append(now)
+            if (mask & (1 << 8)) and not (self._prev_mouse_mask & (1 << 8)): self._rmb_clicks.append(now)
             self._prev_mouse_mask = mask
-
-            while self._lmb_clicks and now - self._lmb_clicks[0] > 1.0:
-                self._lmb_clicks.popleft()
-            while self._rmb_clicks and now - self._rmb_clicks[0] > 1.0:
-                self._rmb_clicks.popleft()
-
-            accent = ks_cfg.get("accent", "#a855f7")
-            bit_map = [
-                ("W", 0), ("A", 1), ("S", 2), ("D", 3),
-                ("SPACE", 4), ("LMB", 7), ("RMB", 8),
-            ]
-            for name, bit in bit_map:
-                rect, txt = self.ks_items[name]
-                pressed = bool(mask & (1 << bit))
-                self.ks_canvas.itemconfig(rect, fill=accent if pressed else "#111626", outline=accent)
-                self.ks_canvas.itemconfig(txt, fill="#05070e" if pressed else "#f1f5f9")
-            if ks_cfg.get("show_cps", True):
-                self.ks_canvas.itemconfig(self.ks_items["LMB"][1], text=f"LMB\n{len(self._lmb_clicks)} CPS")
-                self.ks_canvas.itemconfig(self.ks_items["RMB"][1], text=f"RMB\n{len(self._rmb_clicks)} CPS")
-
+            while self._lmb_clicks and now - self._lmb_clicks[0] > 1.0: self._lmb_clicks.popleft()
+            while self._rmb_clicks and now - self._rmb_clicks[0] > 1.0: self._rmb_clicks.popleft()
+            lc, rc = len(self._lmb_clicks), len(self._rmb_clicks)
+            rkey = (mask, lc if ks_cfg.get("show_mouse") else 0, rc if ks_cfg.get("show_mouse") else 0, ks_cfg.get("scale",1.0), ks_cfg.get("opacity",0.9), ks_cfg.get("accent"), bool(ks_cfg.get("show_mouse")), bool(ks_cfg.get("show_cps")), global_ghost)
+            if rkey != self._last_ks_render_key or self.ov_ks._dirty_render or not self.ov_ks.visible:
+                self._last_ks_render_key, self.ov_ks._dirty_render = rkey, False
+                img, hb = render_keystrokes(mask, lc, rc, ks_cfg, unlocked=(not global_ghost))
+                self.ov_ks.show_image(img, int(ks_cfg.get("x", 24)), int(ks_cfg.get("y", 110)), hb, global_ghost)
+        else:
+            self.ov_ks.hide()
         self.root.after(18, self._tick_fast)
 
     def _tick_slow(self):
-        """~4Hz tick for config sync, FPS/Ping HUD, Music Mini-Player, Crosshair & Shaders."""
         self._reload_config_if_changed()
         self.fps_meter.sample()
-
+        self.auto.tick_slow(self.cfg.data.get("automation", {}))
         ov = self.cfg.data["overlays"]
-        only_roblox = bool(ov.get("only_over_roblox", False))
-        visible = (not only_roblox) or self.rust.is_roblox_focused()
+        visible = (not bool(ov.get("only_over_roblox", False))) or self.rust.is_roblox_focused()
         global_ghost = bool(ov.get("ghost_mode", True))
-
-        # Apply custom Roblox window title if configured
         custom_title = (self.cfg.data.get("launch", {}).get("custom_window_title") or "").strip()
-        if custom_title:
-            self.rust.set_roblox_window_title(custom_title)
+        if custom_title: self.rust.set_roblox_window_title(custom_title)
 
-        # --- 1. HUD ---
         hud_cfg = ov["hud"]
         if hud_cfg.get("enabled") and visible:
-            accent = hud_cfg.get("accent", "#38bdf8")
-            preset = hud_cfg.get("preset", "cyber_corner")
-            elapsed = int(time.time() - self.start_ts)
-            mm, ss = divmod(elapsed, 60)
-            hh, mm = divmod(mm, 60)
+            elapsed = max(0, int(time.time() - (self.net.current.get("joined_ts") or self.start_ts)))
+            mm, ss = divmod(elapsed, 60); hh, mm = divmod(mm, 60)
             timer_str = f"{hh:02d}:{mm:02d}:{ss:02d}" if hh else f"{mm:02d}:{ss:02d}"
-            clock_str = time.strftime("%H:%M")
             sh = self.cfg.data["shaders"]
             sh_lbl = sh.get("preset", "off") if sh.get("enabled") else "off"
-
             parts = []
-            if hud_cfg.get("show_fps", True): parts.append(f"FPS {self.fps_meter.fps}")
-            if hud_cfg.get("show_1low", True): parts.append(f"1% {self.fps_meter.low_1pct}")
-            if hud_cfg.get("show_ping", True): parts.append(f"PING {self.ping_ms}ms")
-            if hud_cfg.get("show_timer", True): parts.append(f"⏱ {timer_str}")
-            if hud_cfg.get("show_clock", True): parts.append(f"🕒 {clock_str}")
-            if hud_cfg.get("show_shader", True) and sh_lbl != "off": parts.append(f"FX:{sh_lbl}")
-
-            if preset in ("minimal_pill", "streamer_bar"):
-                self.hud_header.pack_forget()
-                self.hud_body.config(text="  |  ".join(parts))
-            elif preset == "full_telemetry":
-                self.hud_header.config(text=f"SUPSPEEDY HUD  •  {'GHOST' if global_ghost else 'DRAG MODE'}", fg=accent)
-                self.hud_header.pack(fill="x")
-                self.hud_body.config(text="\n".join(parts))
-            else:
-                self.hud_header.config(text="SUPSPEEDY HUD", fg=accent)
-                self.hud_header.pack(fill="x")
-                mid = max(1, (len(parts) + 1) // 2)
-                self.hud_body.config(text="  •  ".join(parts[:mid]) + ("\n" + "  •  ".join(parts[mid:]) if parts[mid:] else ""))
-
-            self.hud_frame.config(highlightbackground=accent)
-            self.win_hud.attributes("-alpha", float(hud_cfg.get("opacity", 0.88)))
-            if self.win_hud.state() != "normal":
-                self.win_hud.geometry(f"+{int(hud_cfg.get('x', 22))}+{int(hud_cfg.get('y', 22))}")
-                self.win_hud.deiconify()
-            if self._hud_ghost_applied != global_ghost:
-                self.rust.make_window_clickthrough(_get_tk_hwnd(self.win_hud), global_ghost)
-                self._hud_ghost_applied = global_ghost
+            if hud_cfg.get("show_fps", True): parts.append(f"{self.fps_meter.fps} FPS")
+            if hud_cfg.get("show_1low", False): parts.append(f"1% {self.fps_meter.low_1pct}")
+            if hud_cfg.get("show_ping", True): parts.append(f"{self.ping_ms} ms")
+            if hud_cfg.get("show_timer", True): parts.append(timer_str)
+            if hud_cfg.get("show_clock", False): parts.append(time.strftime("%H:%M"))
+            if hud_cfg.get("show_shader", False) and sh_lbl != "off": parts.append(f"FX:{sh_lbl}")
+            hkey = (tuple(parts), hud_cfg.get("scale",1.0), hud_cfg.get("opacity",0.88), global_ghost)
+            if hkey != self._last_hud_render_key or self.ov_hud._dirty_render or not self.ov_hud.visible:
+                self._last_hud_render_key, self.ov_hud._dirty_render = hkey, False
+                img, hb = render_mini_hud(parts, hud_cfg, unlocked=(not global_ghost))
+                self.ov_hud.show_image(img, int(hud_cfg.get("x", 24)), int(hud_cfg.get("y", 20)), hb, global_ghost)
         else:
-            if self.win_hud.state() == "normal":
-                self.win_hud.withdraw()
+            self.ov_hud.hide()
 
-        # --- 2. KEYSTROKES ---
-        ks_cfg = ov["keystrokes"]
-        if ks_cfg.get("enabled") and visible:
-            self.win_ks.attributes("-alpha", float(ks_cfg.get("opacity", 0.88)))
-            if self.win_ks.state() != "normal":
-                self.win_ks.geometry(f"+{int(ks_cfg.get('x', 22))}+{int(ks_cfg.get('y', 145))}")
-                self.win_ks.deiconify()
-            if self._ks_ghost_applied != global_ghost:
-                self.rust.make_window_clickthrough(_get_tk_hwnd(self.win_ks), global_ghost)
-                self._ks_ghost_applied = global_ghost
-        else:
-            if self.win_ks.state() == "normal":
-                self.win_ks.withdraw()
-
-        # --- 3. MUSIC MINI-PLAYER ---
         mus_cfg = ov["music"]
         if mus_cfg.get("enabled") and visible:
-            ms = self.music.state
             mus_ghost = bool(mus_cfg.get("ghost_mode", True)) and global_ghost
-            accent = ms["accent_hex"] if (mus_cfg.get("adaptive_color", True) and ms.get("active")) else mus_cfg.get("accent", "#f43f5e")
-            self.mus_frame.config(highlightbackground=accent)
-
-            if ms.get("active"):
-                title = ms["title"][:28] + ("…" if len(ms["title"]) > 28 else "")
-                artist = f"{ms['artist'][:24]} • {ms['source']}"
-                self.mus_title.config(text=title)
-                self.mus_artist.config(text=artist)
-                if mus_cfg.get("show_lyrics", True) and ms.get("lyric_line"):
-                    self.mus_lyrics.config(text=f"♪ {ms['lyric_line']}", fg=accent)
-                    self.mus_lyrics.pack(fill="x", pady=(6, 0))
-                else:
-                    self.mus_lyrics.pack_forget()
-
-                # Update album art thumbnail if changed
-                if HAS_PIL and mus_cfg.get("show_cover", True) and ms.get("cover_bytes") and ms["cover_bytes"] != self._last_cover_bytes:
-                    try:
-                        im = Image.open(io.BytesIO(ms["cover_bytes"])).convert("RGB").resize((44, 44), Image.Resampling.LANCZOS)
-                        self._music_cover_tk = ImageTk.PhotoImage(im)
-                        self.mus_cover_lbl.config(image=self._music_cover_tk, text="", width=44, height=44)
-                        self._last_cover_bytes = ms["cover_bytes"]
-                    except Exception:
-                        pass
-            else:
-                self.mus_title.config(text="Музыка на паузе")
-                self.mus_artist.config(text="Spotify / Яндекс.Музыка")
-                self.mus_lyrics.pack_forget()
-
-            self.mus_ghost_hint.config(text="GHOST" if mus_ghost else "UNLOCKED", fg=accent if not mus_ghost else "#64748b")
-            self.win_music.attributes("-alpha", float(mus_cfg.get("opacity", 0.90)))
-            if self.win_music.state() != "normal":
-                self.win_music.geometry(f"+{int(mus_cfg.get('x', 22))}+{int(mus_cfg.get('y', 390))}")
-                self.win_music.deiconify()
-            if self._music_ghost_applied != mus_ghost:
-                self.rust.make_window_clickthrough(_get_tk_hwnd(self.win_music), mus_ghost)
-                self._music_ghost_applied = mus_ghost
+            img, hb = render_music_card(self.music.state, self.music.get_live_position(), self.music.get_live_lyrics_triplet(), mus_cfg, unlocked=(not mus_ghost), anim_phase=time.perf_counter())
+            self.ov_music._dirty_render = False
+            self.ov_music.show_image(img, int(mus_cfg.get("x", 24)), int(mus_cfg.get("y", 340)), hb, mus_ghost)
         else:
-            if self.win_music.state() == "normal":
-                self.win_music.withdraw()
+            self.ov_music.hide()
 
-        # --- 4. CROSSHAIR ---
+        if self._toast_data and time.time() < self._toast_until:
+            t_img = render_toast_card(*self._toast_data)
+            self.ov_toast.show_image(t_img, self.screen_w - t_img.width - 20, self.screen_h - t_img.height - 62, {}, True)
+        else:
+            self.ov_toast.hide()
+
         ch_cfg = ov["crosshair"]
         if ch_cfg.get("enabled") and visible:
             self._redraw_crosshair(ch_cfg)
             if self.win_ch.state() != "normal":
                 self.win_ch.deiconify()
                 self.rust.make_window_clickthrough(_get_tk_hwnd(self.win_ch), True)
-        else:
-            if self.win_ch.state() == "normal":
-                self.win_ch.withdraw()
+        elif self.win_ch.state() == "normal":
+            self.win_ch.withdraw()
 
-        # --- 5. SAFE POST-FX SHADERS ---
         self._apply_shaders(self.cfg.data["shaders"], visible)
-
-        self.root.after(260, self._tick_slow)
+        self.root.after(240, self._tick_slow)
 
     def run(self):
         self.root.after(50, self._tick_fast)
         self.root.after(100, self._tick_slow)
-        try:
-            self.root.mainloop()
-        finally:
-            self._cleanup()
-
+        try: self.root.mainloop()
+        finally: self._cleanup()
 
 def run_overlay_daemon():
-    daemon = OverlayDaemon()
-    daemon.run()
+    OverlayDaemon().run()

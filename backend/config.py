@@ -5,7 +5,7 @@ import ctypes
 from pathlib import Path
 
 APP_NAME = "SupSpeedyStrap"
-APP_VERSION = "2.0.0-stage2"
+APP_VERSION = "3.0.0-final"
 
 def get_resource_dir() -> Path:
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
@@ -28,10 +28,7 @@ def detect_windows_theme() -> str:
         return "dark"
     try:
         import winreg
-        key = winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER,
-            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-        )
+        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
         val, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
         winreg.CloseKey(key)
         return "light" if val == 1 else "dark"
@@ -66,131 +63,109 @@ def detect_windows_language() -> str:
 DEFAULT_CONFIG = {
     "version": APP_VERSION,
     "ui": {
-        "theme": "auto",
-        "language": "auto",
-        "accent_override": "",
-        "glass_blur": 18,
-        "corner_radius": 16,
-        "animations": True,
-        "custom_bg": "",
-        "bg_opacity": 0.28,
+        "theme": "auto", "language": "auto", "accent_override": "",
+        "glass_blur": 18, "corner_radius": 16, "animations": True,
+        "custom_bg": "", "bg_opacity": 0.28,
     },
     "launch": {
-        "stealth_mode": False,
-        "multi_instance": False,
-        "show_splash": True,
-        "studio_mode": False,
-        "last_version_hash": "",
-        "custom_window_title": "",
+        "stealth_mode": False, "multi_instance": False, "show_splash": True,
+        "studio_mode": False, "last_version_hash": "", "custom_window_title": "",
     },
     "splash": {
-        "enabled": True,
-        "style": "cyber_glass",     # cyber_glass | crimson_neon | obsidian_minimal | frost_glass | custom
-        "custom_media": "",         # saved path to user PNG/JPG/GIF
-        "tagline": "Запуск Roblox без лагов и банов",
-        "show_steps": True,
+        "enabled": True, "style": "cyber_glass", "custom_media": "",
+        "tagline": "Запуск Roblox без лагов и банов", "show_steps": True,
     },
     "avatar_mods": {
-        "headless_enabled": False,
-        "korblox_enabled": False,
-        "auto_reapply_on_update": True,
+        "headless_enabled": False, "korblox_enabled": False, "auto_reapply_on_update": True,
     },
     "fastflags": {
-        "preset": "esports",
-        "enabled_flags": {},
-        "custom_json": {},
+        "preset": "esports", "enabled_flags": {}, "custom_json": {},
     },
     "basic_settings": {
-        "fps_cap": 240,
-        "graphics_quality": 0,
-        "mouse_sensitivity": 0.5,
-        "fullscreen": False,
-        "reduced_motion": False,
+        "fps_cap": 240, "graphics_quality": 0, "mouse_sensitivity": 0.5,
+        "fullscreen": False, "reduced_motion": False,
     },
     "mods": {
-        "cursor": "default",        # default | classic_2013 | neon_cyan | crimson_blade | esports_dot | custom
-        "custom_cursor_path": "",
-        "skybox": "default",        # default | cyber_neon | crimson_moon | deep_space | sunset_vapor | esports_clean
-        "death_sound": "default",   # default | retro_oof | custom
-        "custom_sound_path": "",
-        "font": "default",          # default | segoe_bold | consolas | impact | custom
-        "custom_font_path": "",
-        "smooth_plastic": False,
-        "auto_reapply_on_update": True,
+        "cursor": "default", "custom_cursor_path": "", "skybox": "default",
+        "death_sound": "default", "custom_sound_path": "", "font": "default",
+        "custom_font_path": "", "smooth_plastic": False, "auto_reapply_on_update": True,
         "active_pack": "none",
     },
     "overlays": {
-        "daemon_enabled": False,
-        "only_over_roblox": False,
-        "ghost_mode": True,
+        "daemon_enabled": False, "only_over_roblox": False, "ghost_mode": True,
         "hud": {
-            "enabled": True,
-            "preset": "cyber_corner",   # minimal_pill | cyber_corner | streamer_bar | full_telemetry
-            "x": 22,
-            "y": 22,
-            "show_fps": True,
-            "show_1low": True,
-            "show_ping": True,
-            "show_timer": True,
-            "show_clock": True,
-            "show_shader": True,
-            "opacity": 0.88,
-            "accent": "#38bdf8",
+            "enabled": True, "preset": "clean_pill", "x": 24, "y": 20, "scale": 1.0,
+            "show_fps": True, "show_1low": False, "show_ping": True,
+            "show_timer": True, "show_clock": False, "show_shader": False,
+            "opacity": 0.88, "accent": "#38bdf8",
         },
         "keystrokes": {
-            "enabled": False,
-            "x": 22,
-            "y": 145,
-            "show_space": True,
-            "show_mouse": True,
-            "show_cps": True,
-            "scale": 1.0,
-            "opacity": 0.88,
-            "accent": "#a855f7",
+            "enabled": False, "x": 24, "y": 110, "scale": 1.0,
+            "show_space": True, "show_mouse": False, "show_cps": True,
+            "opacity": 0.90, "accent": "#9b7bff",
         },
         "music": {
-            "enabled": False,
-            "x": 22,
-            "y": 390,
-            "show_cover": True,
-            "show_lyrics": True,
-            "adaptive_color": True,
-            "ghost_mode": True,
-            "scale": 1.0,
-            "opacity": 0.90,
-            "accent": "#f43f5e",
+            "enabled": False, "x": 24, "y": 340, "scale": 1.0,
+            "show_cover": True, "show_lyrics": True, "adaptive_color": True,
+            "ghost_mode": True, "opacity": 0.92, "accent": "#f43f5e",
         },
         "crosshair": {
-            "enabled": False,
-            "style": "cross_dot",       # dot | cross | cross_dot | circle | t_cross
-            "size": 10,
-            "thickness": 2,
-            "gap": 4,
-            "color": "#38bdf8",
-            "outline": True,
-            "opacity": 0.92,
+            "enabled": False, "style": "cross_dot", "size": 10, "thickness": 2,
+            "gap": 4, "color": "#38bdf8", "outline": True, "opacity": 0.92,
         },
     },
     "shaders": {
-        "enabled": False,
-        "preset": "rtx_glow",           # off | rtx_glow | cyber_crisp | horror_vhs | night_vision | vibrant | ultra_light | custom
-        "gamma": 1.08,
-        "contrast": 1.14,
-        "brightness": 0.02,
-        "r_mul": 1.04,
-        "g_mul": 1.00,
-        "b_mul": 0.97,
-        "tint_hex": "#ff8844",
-        "tint_alpha": 0.06,
-        "scanlines": False,
+        "enabled": False, "preset": "rtx_glow", "gamma": 1.08, "contrast": 1.14,
+        "brightness": 0.02, "r_mul": 1.04, "g_mul": 1.00, "b_mul": 0.97,
+        "tint_hex": "#ff8844", "tint_alpha": 0.06, "scanlines": False,
     },
     "hotkeys": {
-        "toggle_hud": "F6",
-        "toggle_keystrokes": "F7",
-        "toggle_music": "F8",
-        "toggle_crosshair": "F9",
-        "cycle_shader": "F10",
-        "toggle_ghost": "F11",
+        "toggle_hud": "F6", "toggle_keystrokes": "F7", "toggle_music": "F8",
+        "toggle_crosshair": "F9", "cycle_shader": "F10", "toggle_ghost": "F11",
+        "translate_out": "F2", "translate_ocr": "F3", "quick_rejoin": "F4",
+    },
+    "network": {
+        "server_toast_enabled": True,
+        "preferred_regions": ["DE", "NL", "PL", "FI", "GB"],
+        "blacklist_regions": ["JP", "SG", "AU", "IN"],
+        "auto_warn_blacklist": True,
+        "auto_reconnect": False,
+        "reconnect_codes": [277, 278, 279],
+    },
+    "translator": {
+        "enabled": True, "slang_mode": True, "target_lang": "en", "incoming_lang": "ru",
+        "ocr_region": {"x": 10, "y": 40, "w": 460, "h": 280},
+    },
+    "automation": {
+        "anti_afk_enabled": False, "anti_afk_interval_min": 14, "eco_ram_auto": False,
+        "autoclicker": {"enabled": False, "button": "lmb", "cps": 12, "mode": "hold", "trigger_key": "F5"},
+        "macros": [
+            {
+                "id": "tsb_dash_m1", "name": "TSB Dash + Q", "enabled": False,
+                "trigger_key": "XBUTTON1", "mode": "once",
+                "steps": [
+                    {"type": "key", "key": "Q", "delay_ms": 40},
+                    {"type": "mouse", "button": "lmb", "delay_ms": 60},
+                ],
+            }
+        ],
+    },
+    "discord_rpc": {
+        "enabled": True, "show_game": True, "show_region": True,
+        "show_timer": True, "custom_state": "Без лагов и банов",
+    },
+    "quick_hub": {
+        "favorites": [
+            {"place_id": 10449761463, "name": "The Strongest Battlegrounds", "note": "Сайтама / Гаро", "icon": ""},
+            {"place_id": 9872472334, "name": "Evade", "note": "Быстрые катки", "icon": ""},
+            {"place_id": 6516141723, "name": "DOORS 👁️", "note": "Хоррор", "icon": ""},
+        ],
+        "game_profiles": [
+            {"place_id": 10449761463, "name": "TSB — Киберспорт", "fastflags_preset": "esports", "shader_preset": "cyber_crisp", "crosshair": True},
+            {"place_id": 9872472334, "name": "Evade — Яркий", "fastflags_preset": "esports", "shader_preset": "vibrant", "crosshair": False},
+        ],
+        "vip_servers": [],
+        "alts": [],
     },
 }
 
@@ -249,7 +224,7 @@ class ConfigManager:
     def export_ssstrap(self, target_path: str) -> dict:
         bundle = {
             "format": "SupSpeedyStrapBundle",
-            "schema_version": 2,
+            "schema_version": 3,
             "app_version": APP_VERSION,
             "config": self.data,
         }

@@ -10,14 +10,13 @@ from backend.overlay_daemon import run_overlay_daemon
 def run_main_ui():
     api = SupSpeedyAPI()
     ui_index = get_resource_dir() / "ui" / "index.html"
-
     window = webview.create_window(
-        f"{APP_NAME} v2.0",
+        f"{APP_NAME} v3.0",
         url=ui_index.as_uri(),
         js_api=api,
-        width=1220,
-        height=790,
-        min_size=(980, 640),
+        width=1260,
+        height=810,
+        min_size=(1000, 650),
         background_color="#080a12",
     )
     api.attach_window(window)
