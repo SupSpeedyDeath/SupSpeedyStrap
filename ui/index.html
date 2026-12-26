@@ -3,11 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SupSpeedyStrap v1.0</title>
+  <title>SupSpeedyStrap v2.0</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body data-theme="cyber">
-  <!-- Ambient Glass Background -->
   <div class="bg-layer">
     <div class="custom-bg-img" id="customBgLayer"></div>
     <div class="orb orb-1"></div>
@@ -21,38 +20,32 @@
         <img src="icon.png" alt="SS" />
         <div>
           <div class="brand-title">SUPSPEEDYSTRAP</div>
-          <div class="brand-sub" id="appVersionLabel">v1.0 Stage 1</div>
+          <div class="brand-sub" id="appVersionLabel">v2.0 Stage 2</div>
         </div>
       </div>
 
       <nav class="nav">
-        <button class="nav-btn active" data-view="home">
-          <span class="nav-icon">🚀</span><span data-i18n="nav_home">Главная</span>
-        </button>
-        <button class="nav-btn" data-view="avatar">
-          <span class="nav-icon">🦴</span><span data-i18n="nav_avatar">Korblox & Headless</span>
-        </button>
-        <button class="nav-btn" data-view="fps">
-          <span class="nav-icon">⚡</span><span data-i18n="nav_fps">FPS и Графика</span>
-        </button>
-        <button class="nav-btn" data-view="flags">
-          <span class="nav-icon">🧬</span><span data-i18n="nav_flags">FastFlags + Фиксер</span>
-        </button>
-        <button class="nav-btn" data-view="system">
-          <span class="nav-icon">🛡️</span><span data-i18n="nav_system">Стелс и Система</span>
-        </button>
-        <button class="nav-btn" data-view="themes">
-          <span class="nav-icon">🎨</span><span data-i18n="nav_themes">Темы и Язык</span>
-        </button>
-        <button class="nav-btn" data-view="roadmap">
-          <span class="nav-icon">✨</span><span data-i18n="nav_roadmap">Этап 2–3 (Скоро)</span>
-        </button>
+        <button class="nav-btn active" data-view="home"><span class="nav-icon">🚀</span><span data-i18n="nav_home">Главная</span></button>
+        <button class="nav-btn" data-view="splash"><span class="nav-icon">🎬</span><span data-i18n="nav_splash">Загрузчик (Splash)</span></button>
+        <button class="nav-btn" data-view="overlays"><span class="nav-icon">📊</span><span data-i18n="nav_overlays">Оверлеи и Плеер</span></button>
+        <button class="nav-btn" data-view="shaders"><span class="nav-icon">🌈</span><span data-i18n="nav_shaders">Шейдеры (Post-FX)</span></button>
+        <button class="nav-btn" data-view="mods"><span class="nav-icon">🧩</span><span data-i18n="nav_mods">Витрина модов</span></button>
+        <button class="nav-btn" data-view="avatar"><span class="nav-icon">🦴</span><span data-i18n="nav_avatar">Korblox & Headless</span></button>
+        <button class="nav-btn" data-view="fps"><span class="nav-icon">⚡</span><span data-i18n="nav_fps">FPS и Графика</span></button>
+        <button class="nav-btn" data-view="flags"><span class="nav-icon">🧬</span><span data-i18n="nav_flags">FastFlags + Фиксер</span></button>
+        <button class="nav-btn" data-view="system"><span class="nav-icon">🛡️</span><span data-i18n="nav_system">Стелс и Система</span></button>
+        <button class="nav-btn" data-view="themes"><span class="nav-icon">🎨</span><span data-i18n="nav_themes">Темы и Язык</span></button>
+        <button class="nav-btn" data-view="roadmap"><span class="nav-icon">✨</span><span data-i18n="nav_roadmap">Этап 3 (Скоро)</span></button>
       </nav>
 
       <div class="sidebar-footer">
         <div class="core-pill">
-          <span id="rustCoreText">Rust Core</span>
+          <span id="rustCoreText">Rust Core v2</span>
           <span class="dot" id="rustCoreDot"></span>
+        </div>
+        <div class="core-pill">
+          <span id="overlayCoreText">Оверлеи: Выкл</span>
+          <span class="dot warn" id="overlayCoreDot"></span>
         </div>
       </div>
     </aside>
@@ -72,93 +65,310 @@
         <section class="view active" id="view-home">
           <div class="card hero-card">
             <div class="hero-left">
-              <h1 data-i18n="hero_title">Добро пожаловать в SupSpeedyStrap</h1>
-              <p class="card-desc" data-i18n="hero_desc">Чистый клиент без инжекта в память. Rust-микроядро + официальные настройки.</p>
+              <h1 data-i18n="hero_title">SupSpeedyStrap v2.0</h1>
+              <p class="card-desc" data-i18n="hero_desc">Свой загрузчик, HUD/Keystrokes, музыкальный плеер, Post-FX шейдеры и витрина модов без бана.</p>
             </div>
-            <button class="btn btn-primary btn-launch" id="btnLaunchRoblox">
-              ▶ <span data-i18n="launch_btn">ЗАПУСТИТЬ ROBLOX</span>
-            </button>
+            <div style="display:flex; gap:10px; align-items:center;">
+              <button class="btn" id="btnQuickPreviewSplash" title="Предпросмотр загрузчика">🎬 Тест Splash</button>
+              <button class="btn btn-primary btn-launch" id="btnLaunchRoblox">▶ <span data-i18n="launch_btn">ЗАПУСТИТЬ ROBLOX</span></button>
+            </div>
           </div>
 
           <div class="grid-2">
             <div class="card">
               <div class="card-title"><span data-i18n="quick_toggles">Быстрые переключатели</span></div>
               <div class="setting-row">
-                <div>
-                  <strong>Headless (1 клик)</strong>
-                  <div class="card-desc">Убрать голову локально</div>
-                </div>
-                <label class="switch"><input type="checkbox" id="qHeadless" /><span class="slider"></span></label>
+                <div><strong>Оверлеи поверх игры (HUD / Музыка / Прицел)</strong><div class="card-desc">Ультралёгкий движок (&lt;10 МБ ОЗУ)</div></div>
+                <label class="switch"><input type="checkbox" id="qOverlayDaemon" /><span class="slider"></span></label>
               </div>
               <div class="setting-row">
-                <div>
-                  <strong>Korblox (1 клик)</strong>
-                  <div class="card-desc">Подменить .mesh пакет</div>
-                </div>
-                <label class="switch"><input type="checkbox" id="qKorblox" /><span class="slider"></span></label>
+                <div><strong>Безопасные Шейдеры (Post-FX)</strong><div class="card-desc">Аппаратный цветокор без инжекта</div></div>
+                <label class="switch"><input type="checkbox" id="qShaders" /><span class="slider"></span></label>
               </div>
               <div class="setting-row">
-                <div>
-                  <strong>Режим Невидимка (Stealth)</strong>
-                  <div class="card-desc">100% ванильный клиент без палева</div>
+                <div><strong>Headless + Korblox (1 клик)</strong><div class="card-desc">Быстрое вкл/выкл в своих вкладках</div></div>
+                <div style="display:flex; gap:10px; align-items:center;">
+                  <span class="card-desc">Head</span><label class="switch"><input type="checkbox" id="qHeadless" /><span class="slider"></span></label>
+                  <span class="card-desc">Korb</span><label class="switch"><input type="checkbox" id="qKorblox" /><span class="slider"></span></label>
                 </div>
-                <label class="switch"><input type="checkbox" id="qStealth" /><span class="slider"></span></label>
               </div>
               <div class="setting-row">
-                <div>
-                  <strong>Multi-Instance (2+ окна)</strong>
-                  <div class="card-desc">Rust-мьютекс для твинков</div>
+                <div><strong>Режим Невидимка (Stealth) / Multi-Instance</strong><div class="card-desc">Чистый клиент и 2+ окна</div></div>
+                <div style="display:flex; gap:10px; align-items:center;">
+                  <span class="card-desc">Стелс</span><label class="switch"><input type="checkbox" id="qStealth" /><span class="slider"></span></label>
+                  <span class="card-desc">2+</span><label class="switch"><input type="checkbox" id="qMulti" /><span class="slider"></span></label>
                 </div>
-                <label class="switch"><input type="checkbox" id="qMulti" /><span class="slider"></span></label>
               </div>
             </div>
 
             <div class="card">
               <div class="card-title"><span data-i18n="roblox_status">Статус Roblox</span></div>
-              <div class="setting-row">
-                <span class="card-desc">Клиент Roblox</span>
-                <strong id="stPlayerFound">Проверка...</strong>
+              <div class="setting-row"><span class="card-desc">Клиент Roblox</span><strong id="stPlayerFound">Проверка...</strong></div>
+              <div class="setting-row"><span class="card-desc">Версия</span><span class="pill-tag" id="stPlayerVer">—</span></div>
+              <div class="setting-row"><span class="card-desc">Перехват roblox-player:</span><strong id="stProtocol">—</strong></div>
+              <div class="setting-row"><span class="card-desc">FPS Лимит / FastFlags</span><strong><span id="stFpsCap">240 FPS</span> • <span id="stPreset">esports</span></strong></div>
+              <div class="setting-row"><span class="card-desc">Активный шейдер / Мод-пак</span><span class="pill-tag" id="stFxPack">off • none</span></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 2: CUSTOM SPLASH / BOOTSTRAPPER LOADER -->
+        <section class="view" id="view-splash">
+          <div class="card hero-card">
+            <div>
+              <div class="card-title">🎬 Загрузчик Roblox от SupSpeedyStrap</div>
+              <p class="card-desc">Заменяет унылое синее окно Roblox на наш стеклянный загрузчик с прогрессом, твоим баннером/GIF и рабочей кнопкой Cancel.</p>
+            </div>
+            <button class="btn btn-primary" id="btnPreviewSplash">👁 Предпросмотр загрузчика</button>
+          </div>
+
+          <div class="card">
+            <div class="setting-row">
+              <div><strong>Включить наш загрузчик при запуске Roblox</strong><div class="card-desc">Вылетает и с сайта roblox.com, и с кнопки внутри страпа</div></div>
+              <label class="switch"><input type="checkbox" id="swSplashEnabled" /><span class="slider"></span></label>
+            </div>
+            <div class="setting-row">
+              <div><strong>Подпись на баннере (Tagline)</strong><div class="card-desc">Свой текст под логотипом SUPSPEEDYSTRAP</div></div>
+              <div style="display:flex; gap:8px;">
+                <input type="text" id="inSplashTagline" style="width:270px;" placeholder="Запуск Roblox без лагов и банов" />
+                <button class="btn btn-primary" id="btnSaveSplashTagline">Сохранить</button>
               </div>
-              <div class="setting-row">
-                <span class="card-desc">Версия</span>
-                <span class="pill-tag" id="stPlayerVer">—</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">
+              <span>🎨 Стиль баннера загрузчика</span>
+              <button class="btn btn-primary" id="btnPickSplashMedia">🖼️ Загрузить свою GIF / фотку</button>
+            </div>
+            <div class="grid-4" id="splashStyleGrid" style="margin-top:12px;"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 3: OVERLAYS (HUD + KEYSTROKES + MUSIC MINI-PLAYER + CROSSHAIR + HOTKEYS) -->
+        <section class="view" id="view-overlays">
+          <div class="card">
+            <div class="card-title">
+              <span>⚙️ Движок оверлеев поверх игры</span>
+              <div style="display:flex; gap:10px; align-items:center;">
+                <span class="pill-tag" id="ovStatusBadge">Остановлен</span>
+                <label class="switch"><input type="checkbox" id="swOverlayDaemon" /><span class="slider"></span></label>
               </div>
-              <div class="setting-row">
-                <span class="card-desc">Перехват roblox-player:</span>
-                <strong id="stProtocol">—</strong>
+            </div>
+            <div class="setting-row">
+              <div><strong>Режим призрака (Ghost Mode — клики сквозь оверлеи)</strong><div class="card-desc">Выключи (или нажми F11), чтобы перетащить HUD, Keystrokes и плеер мышкой в любое место экрана!</div></div>
+              <label class="switch"><input type="checkbox" id="swGhostMode" /><span class="slider"></span></label>
+            </div>
+            <div class="setting-row">
+              <div><strong>Показывать только когда открыт Roblox</strong><div class="card-desc">Автоматически прячет оверлеи и сбрасывает шейдер, когда сворачиваешь игру (Alt+Tab)</div></div>
+              <label class="switch"><input type="checkbox" id="swOnlyRoblox" /><span class="slider"></span></label>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <!-- MINI HUD + FPS LAB -->
+            <div class="card">
+              <div class="card-title">
+                <span>📊 Мини-HUD + FPS-Лаборатория</span>
+                <label class="switch"><input type="checkbox" id="swHud" /><span class="slider"></span></label>
               </div>
-              <div class="setting-row">
-                <span class="card-desc">Текущий FPS лимит</span>
-                <strong id="stFpsCap">240 FPS</strong>
+              <p class="card-desc" style="margin-bottom:10px;">Точный FPS, 1% Low (просады), пинг до Roblox, таймер сессии и часы.</p>
+              <div class="chips" id="hudPresetChips" style="margin-bottom:12px;">
+                <button class="chip" data-hp="minimal_pill">Minimal Pill</button>
+                <button class="chip" data-hp="cyber_corner">Cyber Corner</button>
+                <button class="chip" data-hp="streamer_bar">Streamer Bar</button>
+                <button class="chip" data-hp="full_telemetry">Full Telemetry</button>
               </div>
-              <div class="setting-row">
-                <span class="card-desc">Пресет FastFlags</span>
-                <span class="pill-tag" id="stPreset">esports</span>
+              <div class="setting-row"><span>FPS и 1% Low просады</span>
+                <div style="display:flex; gap:10px; align-items:center;">
+                  <span class="card-desc">FPS</span><input type="checkbox" id="cbHudFps" />
+                  <span class="card-desc">1% Low</span><input type="checkbox" id="cbHud1Low" />
+                  <span class="card-desc">Ping</span><input type="checkbox" id="cbHudPing" />
+                </div>
+              </div>
+              <div class="setting-row"><span>Таймер / Часы / Активный FX</span>
+                <div style="display:flex; gap:10px; align-items:center;">
+                  <span class="card-desc">⏱</span><input type="checkbox" id="cbHudTimer" />
+                  <span class="card-desc">🕒</span><input type="checkbox" id="cbHudClock" />
+                  <span class="card-desc">FX</span><input type="checkbox" id="cbHudShader" />
+                </div>
+              </div>
+              <div class="setting-row"><span>Прозрачность и цвет</span>
+                <div style="display:flex; gap:8px; align-items:center;">
+                  <input type="range" id="inHudOpacity" min="35" max="100" value="88" style="width:110px;" />
+                  <input type="color" id="inHudAccent" value="#38bdf8" style="width:36px;height:28px;border:none;background:none;cursor:pointer;" />
+                </div>
+              </div>
+            </div>
+
+            <!-- KEYSTROKES HUD -->
+            <div class="card">
+              <div class="card-title">
+                <span>⌨️ Keystrokes HUD (WASD + CPS)</span>
+                <label class="switch"><input type="checkbox" id="swKeystrokes" /><span class="slider"></span></label>
+              </div>
+              <p class="card-desc" style="margin-bottom:10px;">Плавная мини-клавиатура поверх игры на Rust-ядре (~0.1% ЦП): W A S D, Пробел, ЛКМ/ПКМ и счётчик CPS.</p>
+              <div class="setting-row"><span>Показывать счётчик CPS (ЛКМ / ПКМ)</span><label class="switch"><input type="checkbox" id="swKsCps" /><span class="slider"></span></label></div>
+              <div class="setting-row"><span>Прозрачность</span><input type="range" id="inKsOpacity" min="35" max="100" value="88" /></div>
+              <div class="setting-row"><span>Цвет подсветки клавиш</span><input type="color" id="inKsAccent" value="#a855f7" style="width:42px;height:30px;border:none;background:none;cursor:pointer;" /></div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <!-- MUSIC MINI-PLAYER -->
+            <div class="card">
+              <div class="card-title">
+                <span>🎵 Музыкальный мини-плеер поверх игры</span>
+                <label class="switch"><input type="checkbox" id="swMusic" /><span class="slider"></span></label>
+              </div>
+              <p class="card-desc" style="margin-bottom:10px;">Подхватывает Spotify, Яндекс.Музыку и браузер через Windows SMTC: обложка, трек, синхронный текст и адаптивный цвет.</p>
+              <div class="setting-row"><span>Показывать обложку трека</span><label class="switch"><input type="checkbox" id="swMusCover" /><span class="slider"></span></label></div>
+              <div class="setting-row"><span>Синхронный текст трека (LRCLIB)</span><label class="switch"><input type="checkbox" id="swMusLyrics" /><span class="slider"></span></label></div>
+              <div class="setting-row"><span>Адаптивный цвет рамки под обложку</span><label class="switch"><input type="checkbox" id="swMusAdaptive" /><span class="slider"></span></label></div>
+              <div class="setting-row"><span>Режим призрака плеера (клики сквозь него)</span><label class="switch"><input type="checkbox" id="swMusGhost" /><span class="slider"></span></label></div>
+              <div class="setting-row"><span>Прозрачность</span><input type="range" id="inMusOpacity" min="40" max="100" value="90" /></div>
+            </div>
+
+            <!-- CUSTOM CROSSHAIR -->
+            <div class="card">
+              <div class="card-title">
+                <span>🎯 Кастомный прицел поверх игры</span>
+                <label class="switch"><input type="checkbox" id="swCrosshair" /><span class="slider"></span></label>
+              </div>
+              <div style="display:flex; gap:14px; align-items:center; margin-top:8px;">
+                <div class="crosshair-preview-box"><canvas id="chPreviewCanvas" width="96" height="96"></canvas></div>
+                <div style="flex:1;">
+                  <div class="chips" id="chStyleChips" style="margin-bottom:10px;">
+                    <button class="chip" data-chs="dot">Точка</button>
+                    <button class="chip" data-chs="cross">Крест</button>
+                    <button class="chip" data-chs="cross_dot">Крест+Точка</button>
+                    <button class="chip" data-chs="circle">Круг</button>
+                    <button class="chip" data-chs="t_cross">T-форма</button>
+                  </div>
+                  <div class="setting-row" style="padding:6px 0;"><span>Размер / Толщина / Зазор</span>
+                    <div style="display:flex; gap:6px;">
+                      <input type="number" id="inChSize" min="2" max="32" style="width:58px;" title="Размер" />
+                      <input type="number" id="inChThick" min="1" max="6" style="width:54px;" title="Толщина" />
+                      <input type="number" id="inChGap" min="0" max="18" style="width:54px;" title="Зазор" />
+                    </div>
+                  </div>
+                  <div class="setting-row" style="padding:6px 0;"><span>Цвет и обводка</span>
+                    <div style="display:flex; gap:10px; align-items:center;">
+                      <input type="color" id="inChColor" value="#38bdf8" style="width:36px;height:28px;border:none;background:none;cursor:pointer;" />
+                      <label class="card-desc"><input type="checkbox" id="cbChOutline" /> Обводка</label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- GLOBAL HOTKEYS -->
+          <div class="card">
+            <div class="card-title">🎹 Глобальные хоткеи (работают прямо в катке)</div>
+            <div class="hk-grid" id="hotkeysGrid" style="margin-top:10px;"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 4: SAFE POST-FX SHADERS STUDIO -->
+        <section class="view" id="view-shaders">
+          <div class="card">
+            <div class="card-title">
+              <span>🌈 Безопасная Шейдер-студия (0% бана, 0% инжекта)</span>
+              <div style="display:flex; gap:10px; align-items:center;">
+                <button class="btn btn-danger" id="btnResetShaders">↺ Сбросить цвета</button>
+                <label class="switch"><input type="checkbox" id="swShaders" /><span class="slider"></span></label>
+              </div>
+            </div>
+            <p class="card-desc" style="margin-bottom:12px;">Аппаратный GPU Gamma/Contrast/Color LUT через Rust + лёгкий прозрачный фильтр поверх экрана. Переключается на лету клавишей <b>F10</b> и автоматически сбрасывается при закрытии.</p>
+            <div class="chips" id="shaderPresetChips"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">🎛️ Тонкая настройка своего шейдера (Custom)</div>
+            <div class="grid-2">
+              <div>
+                <div class="setting-row"><span>Гамма (Gamma): <b id="vShGamma">1.08</b></span><input type="range" id="inShGamma" min="65" max="200" value="108" /></div>
+                <div class="setting-row"><span>Контраст (HDR): <b id="vShContrast">1.14</b></span><input type="range" id="inShContrast" min="80" max="138" value="114" /></div>
+                <div class="setting-row"><span>Яркость: <b id="vShBright">0.02</b></span><input type="range" id="inShBright" min="-18" max="28" value="2" /></div>
+                <div class="setting-row"><span>VHS сканлайны (для хорроров)</span><label class="switch"><input type="checkbox" id="swShScanlines" /><span class="slider"></span></label></div>
+              </div>
+              <div>
+                <div class="setting-row"><span>Красный канал (R): <b id="vShR">1.04</b></span><input type="range" id="inShR" min="80" max="115" value="104" /></div>
+                <div class="setting-row"><span>Зелёный канал (G): <b id="vShG">1.00</b></span><input type="range" id="inShG" min="80" max="115" value="100" /></div>
+                <div class="setting-row"><span>Синий канал (B): <b id="vShB">0.97</b></span><input type="range" id="inShB" min="80" max="115" value="97" /></div>
+                <div class="setting-row"><span>Атмосферный тинт + сила</span>
+                  <div style="display:flex; gap:8px; align-items:center;">
+                    <input type="color" id="inShTint" value="#ff8844" style="width:36px;height:28px;border:none;background:none;cursor:pointer;" />
+                    <input type="range" id="inShTintAlpha" min="0" max="22" value="6" style="width:100px;" />
+                  </div>
+                </div>
               </div>
             </div>
           </div>
         </section>
 
-        <!-- VIEW 2: AVATAR MODS (KORBLOX & HEADLESS) -->
-        <section class="view" id="view-avatar">
+        <!-- VIEW 5: ASSET GALLERY & MOD PACKS -->
+        <section class="view" id="view-mods">
+          <div class="card">
+            <div class="card-title">
+              <span>📦 Готовые Мод-паки (переключение в 1 клик)</span>
+              <button class="btn btn-danger" id="btnRestoreMods">↺ Откатить все моды в дефолт</button>
+            </div>
+            <div class="chips" id="modPacksChips" style="margin-top:10px;"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">
+              <span>🖱️ Витрина курсоров</span>
+              <button class="btn" id="btnCustomCursor">+ Свой .png курсор</button>
+            </div>
+            <div class="grid-4" id="cursorsGrid" style="margin-top:10px;"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">🌌 HD-Скайбоксы (Кастомное небо)</div>
+            <div class="grid-3" id="skyboxesGrid" style="margin-top:10px;"></div>
+          </div>
+
           <div class="grid-2">
             <div class="card">
-              <div class="card-title">
-                <span>👻 <span data-i18n="headless_title">Бесплатный Headless в 1 клик</span></span>
-                <label class="switch"><input type="checkbox" id="swHeadless" /><span class="slider"></span></label>
-              </div>
-              <p class="card-desc" data-i18n="headless_desc">Автоматически сохраняет оригинал и убирает папку head/heads в клиенте.</p>
+              <div class="card-title"><span>🔊 Звук смерти (Classic Oof)</span><button class="btn" id="btnCustomSound">+ Свой звук</button></div>
+              <div class="chips" id="soundsChips" style="margin-top:10px;"></div>
             </div>
-
             <div class="card">
-              <div class="card-title">
-                <span>🦵 <span data-i18n="korblox_title">Бесплатный Korblox в 1 клик</span></span>
-                <label class="switch"><input type="checkbox" id="swKorblox" /><span class="slider"></span></label>
-              </div>
-              <p class="card-desc" data-i18n="korblox_desc">Подменяет 5 mesh-файлов (правая нога, руки, торс) на встроенный пак.</p>
+              <div class="card-title"><span>🔤 Шрифт в игре (Font Swapper)</span><button class="btn" id="btnCustomFont">+ Свой .ttf</button></div>
+              <div class="chips" id="fontsChips" style="margin-top:10px;"></div>
             </div>
           </div>
 
+          <div class="card">
+            <div class="setting-row">
+              <div><strong>Вырезать текстуры (Smooth Plastic / Картошка для Max FPS)</strong><div class="card-desc">Делает авто-бэкап и убирает тяжёлые материалы Roblox — откат в 1 клик.</div></div>
+              <label class="switch"><input type="checkbox" id="swSmoothPlastic" /><span class="slider"></span></label>
+            </div>
+            <div class="setting-row">
+              <div><strong>Кастомный заголовок окна Roblox</strong><div class="card-desc">Например: «SupSpeedyStrap — TSB» (применяется через Rust без инжекта)</div></div>
+              <div style="display:flex; gap:8px;">
+                <input type="text" id="inWindowTitle" placeholder="Roblox (по умолчанию)" style="width:230px;" />
+                <button class="btn btn-primary" id="btnSaveWindowTitle">OK</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 6: AVATAR MODS (KORBLOX & HEADLESS) -->
+        <section class="view" id="view-avatar">
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-title"><span>👻 <span data-i18n="headless_title">Бесплатный Headless в 1 клик</span></span><label class="switch"><input type="checkbox" id="swHeadless" /><span class="slider"></span></label></div>
+              <p class="card-desc" data-i18n="headless_desc">Автоматически сохраняет оригинал и убирает папку head/heads в клиенте.</p>
+            </div>
+            <div class="card">
+              <div class="card-title"><span>🦵 <span data-i18n="korblox_title">Бесплатный Korblox в 1 клик</span></span><label class="switch"><input type="checkbox" id="swKorblox" /><span class="slider"></span></label></div>
+              <p class="card-desc" data-i18n="korblox_desc">Подменяет 5 mesh-файлов (правая нога, руки, торс) на встроенный пак.</p>
+            </div>
+          </div>
           <div class="card">
             <div class="card-title">
               <span>📦 Встроенные файлы Korblox (.mesh)</span>
@@ -169,85 +379,49 @@
             </div>
             <div class="grid-3" id="meshList" style="margin-top:12px;"></div>
             <div class="setting-row" style="margin-top:14px;">
-              <div>
-                <strong data-i18n="auto_reapply">Защита от слёта после обновы Roblox</strong>
-                <div class="card-desc" data-i18n="auto_reapply_desc">Если Roblox обновился, страп сам накатит Headless/Korblox обратно при запуске.</div>
-              </div>
+              <div><strong data-i18n="auto_reapply">Защита от слёта после обновы Roblox</strong><div class="card-desc" data-i18n="auto_reapply_desc">Если Roblox обновился, страп сам накатит Headless/Korblox обратно при запуске.</div></div>
               <label class="switch"><input type="checkbox" id="swAutoReapply" /><span class="slider"></span></label>
             </div>
           </div>
         </section>
 
-        <!-- VIEW 3: FPS & GLOBAL BASIC SETTINGS -->
+        <!-- VIEW 7: FPS & GLOBAL BASIC SETTINGS -->
         <section class="view" id="view-fps">
           <div class="card">
             <div class="card-title">⚡ <span data-i18n="fps_title">Редактор GlobalBasicSettings (Нативный FPS)</span></div>
             <p class="card-desc" style="margin-bottom:14px;" data-i18n="fps_desc">Безопасно меняет реальный лимит FPS, уровни графики (1–21) и сенсу мыши в обход урезанного меню.</p>
-
             <div class="setting-row">
-              <div>
-                <strong>Лимит FPS (FramerateCap)</strong>
-                <div class="card-desc">Выбери герцовку монитора или 999 для максимума</div>
-              </div>
+              <div><strong>Лимит FPS (FramerateCap)</strong><div class="card-desc">Выбери герцовку монитора или 999</div></div>
               <div style="display:flex; gap:8px; align-items:center;">
                 <div class="chips" id="fpsChips">
-                  <button class="chip" data-fps="60">60</button>
-                  <button class="chip" data-fps="120">120</button>
-                  <button class="chip" data-fps="144">144</button>
-                  <button class="chip" data-fps="240">240</button>
-                  <button class="chip" data-fps="360">360</button>
-                  <button class="chip" data-fps="999">999</button>
+                  <button class="chip" data-fps="60">60</button><button class="chip" data-fps="120">120</button>
+                  <button class="chip" data-fps="144">144</button><button class="chip" data-fps="240">240</button>
+                  <button class="chip" data-fps="360">360</button><button class="chip" data-fps="999">999</button>
                 </div>
                 <input type="number" id="inFpsCap" min="30" max="999" style="width:82px;" />
               </div>
             </div>
-
             <div class="setting-row">
-              <div>
-                <strong>Точный уровень графики (0 = Авто, 1–21)</strong>
-                <div class="card-desc">Текущее значение: <strong id="lblGraphics">Авто (0)</strong></div>
-              </div>
+              <div><strong>Точный уровень графики (0 = Авто, 1–21)</strong><div class="card-desc">Текущее: <strong id="lblGraphics">Авто (0)</strong></div></div>
               <input type="range" id="inGraphics" min="0" max="21" value="0" style="width:220px;" />
             </div>
-
-            <div class="setting-row">
-              <div>
-                <strong>Чувствительность мыши (MouseSensitivity)</strong>
-                <div class="card-desc">Точное значение от 0.05 до 5.0</div>
-              </div>
-              <input type="number" id="inSens" step="0.05" min="0.05" max="5" style="width:110px;" />
-            </div>
-
-            <div class="setting-row">
-              <div>
-                <strong>Полный экран при запуске (Fullscreen)</strong>
-              </div>
-              <label class="switch"><input type="checkbox" id="inFullscreen" /><span class="slider"></span></label>
-            </div>
-
-            <div class="setting-row">
-              <div>
-                <strong>Уменьшить тряску/анимации (ReducedMotion)</strong>
-              </div>
-              <label class="switch"><input type="checkbox" id="inReducedMotion" /><span class="slider"></span></label>
-            </div>
-
+            <div class="setting-row"><div><strong>Чувствительность мыши</strong></div><input type="number" id="inSens" step="0.05" min="0.05" max="5" style="width:110px;" /></div>
+            <div class="setting-row"><div><strong>Полный экран при запуске (Fullscreen)</strong></div><label class="switch"><input type="checkbox" id="inFullscreen" /><span class="slider"></span></label></div>
+            <div class="setting-row"><div><strong>Уменьшить тряску (ReducedMotion)</strong></div><label class="switch"><input type="checkbox" id="inReducedMotion" /><span class="slider"></span></label></div>
             <div style="margin-top:16px; display:flex; justify-content:flex-end;">
               <button class="btn btn-primary" id="btnSaveBasic">💾 <span data-i18n="save_basic">Применить настройки Roblox</span></button>
             </div>
           </div>
-
           <div class="card">
             <div class="card-title">🧹 <span data-i18n="cache_title">Ремонт Roblox и чистка кэша</span></div>
-            <p class="card-desc" style="margin-bottom:14px;">Удаляет временный мусор, старые логи и кэш текстур — все твои моды и конфиги остаются целыми.</p>
-            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:10px;">
               <button class="btn btn-primary" id="btnCleanCache">✨ <span data-i18n="clean_cache">Очистить кэш в 1 клик</span></button>
               <button class="btn" id="btnRepairRoblox">🔧 <span data-i18n="repair_roblox">Починить клиент Roblox</span></button>
             </div>
           </div>
         </section>
 
-        <!-- VIEW 4: FASTFLAGS + CONFIG DOCTOR -->
+        <!-- VIEW 8: FASTFLAGS + CONFIG DOCTOR -->
         <section class="view" id="view-flags">
           <div class="card">
             <div class="card-title">🎯 <span data-i18n="presets_title">Готовые пресеты конфигов</span></div>
@@ -259,13 +433,9 @@
               <button class="chip" data-preset="custom">Свой конфиг</button>
             </div>
           </div>
-
           <div class="card">
-            <div class="card-title">
-              <span>🩺 <span data-i18n="doctor_title">Доктор конфигов (Авто-фиксер FastFlags)</span></span>
-              <span class="pill-tag">Allowlist Guard</span>
-            </div>
-            <p class="card-desc" style="margin-bottom:10px;" data-i18n="doctor_desc">Вставь любой чужой JSON из интернета — доктор починит синтаксис и вырежет палевные/запрещённые флаги.</p>
+            <div class="card-title"><span>🩺 <span data-i18n="doctor_title">Доктор конфигов (Авто-фиксер FastFlags)</span></span><span class="pill-tag">Allowlist Guard</span></div>
+            <p class="card-desc" style="margin-bottom:10px;" data-i18n="doctor_desc">Вставь чужой JSON — доктор починит синтаксис и вырежет палевные флаги.</p>
             <textarea id="doctorInput" placeholder='{"DFIntTaskSchedulerTargetFps": 240, "FFlagDisablePostFx": true}'></textarea>
             <div style="display:flex; gap:10px; margin-top:10px;">
               <button class="btn" id="btnDoctorScan">🔍 <span data-i18n="doctor_check">Проверить и починить</span></button>
@@ -273,70 +443,29 @@
             </div>
             <div class="doctor-report" id="doctorReport"></div>
           </div>
-
           <div class="card">
-            <div class="card-title">
-              <span>🧬 Официальный каталог FastFlags (Allowlist)</span>
-              <input type="text" id="flagSearch" placeholder="Поиск флага..." style="width:220px;" />
-            </div>
+            <div class="card-title"><span>🧬 Официальный каталог FastFlags (Allowlist)</span><input type="text" id="flagSearch" placeholder="Поиск флага..." style="width:220px;" /></div>
             <div id="flagsCatalogList" style="margin-top:10px;"></div>
           </div>
         </section>
 
-        <!-- VIEW 5: STEALTH & SYSTEM -->
+        <!-- VIEW 9: STEALTH & SYSTEM -->
         <section class="view" id="view-system">
           <div class="card">
-            <div class="setting-row">
-              <div>
-                <strong data-i18n="stealth_title">Режим «Невидимка» (Stealth Mode)</strong>
-                <div class="card-desc" data-i18n="stealth_desc">Запускает 100% чистый официальный клиент без кастомных флагов и сигналов.</div>
-              </div>
-              <label class="switch"><input type="checkbox" id="swStealth" /><span class="slider"></span></label>
-            </div>
-
-            <div class="setting-row">
-              <div>
-                <strong data-i18n="multi_title">Мульти-аккаунт (Multi-Instance)</strong>
-                <div class="card-desc" data-i18n="multi_desc">Удерживает системный мьютекс через Rust-ядро — можно открыть 2+ окна Roblox сразу.</div>
-              </div>
-              <label class="switch"><input type="checkbox" id="swMulti" /><span class="slider"></span></label>
-            </div>
-
-            <div class="setting-row">
-              <div>
-                <strong data-i18n="protocol_title">Перехват запуска с сайта (roblox-player:)</strong>
-                <div class="card-desc" data-i18n="protocol_desc">При нажатии «Play» на сайте Roblox автоматически запускается SupSpeedyStrap.</div>
-              </div>
-              <label class="switch"><input type="checkbox" id="swProtocol" /><span class="slider"></span></label>
-            </div>
-
-            <div class="setting-row">
-              <div>
-                <strong>Стеклянный экран загрузки (Splash Screen)</strong>
-                <div class="card-desc">Красивое анимированное окно при запуске с сайта</div>
-              </div>
-              <label class="switch"><input type="checkbox" id="swSplash" /><span class="slider"></span></label>
-            </div>
-
-            <div class="setting-row">
-              <div>
-                <strong>Режим Roblox Studio (Разблокировать все флаги в Докторе)</strong>
-                <div class="card-desc">Allowlist не применяется к Studio — можно тестить любые флаги</div>
-              </div>
-              <label class="switch"><input type="checkbox" id="swStudio" /><span class="slider"></span></label>
-            </div>
+            <div class="setting-row"><div><strong data-i18n="stealth_title">Режим «Невидимка» (Stealth Mode)</strong><div class="card-desc" data-i18n="stealth_desc">100% чистый официальный клиент без кастомных флагов.</div></div><label class="switch"><input type="checkbox" id="swStealth" /><span class="slider"></span></label></div>
+            <div class="setting-row"><div><strong data-i18n="multi_title">Мульти-аккаунт (Multi-Instance)</strong><div class="card-desc" data-i18n="multi_desc">Rust-мьютекс для запуска 2+ окон Roblox одновременно.</div></div><label class="switch"><input type="checkbox" id="swMulti" /><span class="slider"></span></label></div>
+            <div class="setting-row"><div><strong data-i18n="protocol_title">Перехват запуска с сайта (roblox-player:)</strong><div class="card-desc" data-i18n="protocol_desc">При нажатии «Play» на roblox.com запускается SupSpeedyStrap.</div></div><label class="switch"><input type="checkbox" id="swProtocol" /><span class="slider"></span></label></div>
+            <div class="setting-row"><div><strong>Режим Roblox Studio (Все флаги в Докторе)</strong><div class="card-desc">Allowlist не применяется к Roblox Studio</div></div><label class="switch"><input type="checkbox" id="swStudio" /><span class="slider"></span></label></div>
           </div>
-
           <div class="grid-2">
             <div class="card">
               <div class="card-title">🦀 Rust Eco-Ускоритель</div>
-              <p class="card-desc" style="margin-bottom:14px;">Мгновенно сбрасывает лишний кэш ОЗУ (Working Set) у запущенных окон Roblox через нативную Rust DLL.</p>
+              <p class="card-desc" style="margin-bottom:14px;">Сбрасывает лишний кэш ОЗУ у запущенных окон Roblox через Rust DLL.</p>
               <button class="btn btn-primary" id="btnTrimRam">⚡ <span data-i18n="ram_trim">Сжать ОЗУ активного Roblox</span></button>
             </div>
-
             <div class="card">
-              <div class="card-title">📦 <span data-i18n="bundle_title">Экспорт / Импорт всей сборки (.ssstrap)</span></div>
-              <p class="card-desc" style="margin-bottom:14px;">Поделись своими темами, флагами и настройками одним файлом.</p>
+              <div class="card-title">📦 <span data-i18n="bundle_title">Экспорт / Импорт сборки (.ssstrap)</span></div>
+              <p class="card-desc" style="margin-bottom:14px;">Все твои темы, шейдеры, оверлеи и конфиги в одном файле.</p>
               <div style="display:flex; gap:10px;">
                 <button class="btn btn-primary" id="btnExportBundle">↑ <span data-i18n="export_btn">Экспорт .ssstrap</span></button>
                 <button class="btn" id="btnImportBundle">↓ <span data-i18n="import_btn">Импорт .ssstrap</span></button>
@@ -345,83 +474,56 @@
           </div>
         </section>
 
-        <!-- VIEW 6: THEMES & LANGUAGE -->
+        <!-- VIEW 10: THEMES & LANGUAGE -->
         <section class="view" id="view-themes">
           <div class="card">
             <div class="card-title">🎨 <span data-i18n="themes_title">Коллекция тем (11 стилей + Auto)</span></div>
             <div class="grid-4" id="themeGrid" style="margin-top:12px;"></div>
           </div>
-
           <div class="grid-2">
             <div class="card">
               <div class="card-title">✨ <span data-i18n="customizer_title">Конструктор стекла и фона</span></div>
-              <div class="setting-row">
-                <span>Сила размытия стекла (Blur)</span>
-                <input type="range" id="inBlur" min="0" max="32" value="18" />
-              </div>
-              <div class="setting-row">
-                <span>Скругление углов (Radius)</span>
-                <input type="range" id="inRadius" min="6" max="26" value="16" />
-              </div>
-              <div class="setting-row">
-                <span>Свой акцентный цвет</span>
+              <div class="setting-row"><span>Сила размытия стекла (Blur)</span><input type="range" id="inBlur" min="0" max="32" value="18" /></div>
+              <div class="setting-row"><span>Скругление углов (Radius)</span><input type="range" id="inRadius" min="6" max="26" value="16" /></div>
+              <div class="setting-row"><span>Свой акцентный цвет</span>
                 <div style="display:flex; gap:8px; align-items:center;">
-                  <input type="color" id="inAccent" value="#38bdf8" style="width:42px; height:32px; border:none; background:none; cursor:pointer;" />
-                  <button class="btn" id="btnResetAccent" style="padding:6px 10px; font-size:12px;">Сброс</button>
+                  <input type="color" id="inAccent" value="#38bdf8" style="width:42px;height:32px;border:none;background:none;cursor:pointer;" />
+                  <button class="btn" id="btnResetAccent" style="padding:6px 10px;font-size:12px;">Сброс</button>
                 </div>
               </div>
-              <div class="setting-row">
-                <span>Плавные анимации</span>
-                <label class="switch"><input type="checkbox" id="swAnim" checked /><span class="slider"></span></label>
-              </div>
+              <div class="setting-row"><span>Плавные анимации</span><label class="switch"><input type="checkbox" id="swAnim" checked /><span class="slider"></span></label></div>
               <div style="display:flex; gap:8px; margin-top:14px; flex-wrap:wrap;">
                 <button class="btn btn-primary" id="btnPickBg">🖼️ <span data-i18n="pick_bg">Выбрать фото / GIF на фон</span></button>
                 <button class="btn" id="btnClearBg">✕ <span data-i18n="clear_bg">Сбросить фон</span></button>
               </div>
             </div>
-
             <div class="card">
               <div class="card-title">🌍 <span data-i18n="lang_title">Язык интерфейса (Auto по системе)</span></div>
-              <p class="card-desc" style="margin-bottom:14px;">При режиме Auto язык автоматически подстраивается под твою Windows. Переключается мгновенно без перезапуска.</p>
+              <p class="card-desc" style="margin-bottom:14px;">Мгновенное переключение без перезапуска.</p>
               <select id="selLanguage" style="width:100%;">
                 <option value="auto">🔄 Auto (Язык системы Windows)</option>
-                <option value="ru">🇷🇺 Русский</option>
-                <option value="en">🇺🇸 English</option>
-                <option value="uk">🇺🇦 Українська</option>
-                <option value="de">🇩🇪 Deutsch</option>
-                <option value="es">🇪🇸 Español</option>
-                <option value="fr">🇫🇷 Français</option>
-                <option value="pl">🇵🇱 Polski</option>
-                <option value="pt">🇧🇷 Português</option>
+                <option value="ru">🇷🇺 Русский</option><option value="en">🇺🇸 English</option>
+                <option value="uk">🇺🇦 Українська</option><option value="de">🇩🇪 Deutsch</option>
+                <option value="es">🇪🇸 Español</option><option value="fr">🇫🇷 Français</option>
+                <option value="pl">🇵🇱 Polski</option><option value="pt">🇧🇷 Português</option>
                 <option value="tr">🇹🇷 Türkçe</option>
               </select>
             </div>
           </div>
         </section>
 
-        <!-- VIEW 7: ROADMAP STAGE 2 & 3 -->
+        <!-- VIEW 11: STAGE 3 ROADMAP -->
         <section class="view" id="view-roadmap">
-          <div class="grid-2">
-            <div class="card">
-              <div class="card-title">🔥 Этап 2 — Оверлеи и Визуал <span class="pill-tag">Следующий шаг</span></div>
-              <p class="card-desc" style="line-height:1.8;">
-                • Мини-HUD с конструктором (FPS, пинг, 1% Low просады)<br/>
-                • Keystrokes HUD (WASD + Пробел + ЛКМ/ПКМ + CPS)<br/>
-                • Музыкальный мини-плеер поверх игры (Spotify / Яндекс.Музыка + текст + режим призрака)<br/>
-                • Внешние Post-FX Шейдеры (RTX Glow, VHS, Night Vision, Bloom/HDR)<br/>
-                • Кастомный прицел + Витрина модов (шрифты, курсоры, Oof, HD-небо, эмодзи)
-              </p>
-            </div>
-            <div class="card">
-              <div class="card-title">🚀 Этап 3 — Сеть, Переводчик и Комбайн <span class="pill-tag">В планах</span></div>
-              <p class="card-desc" style="line-height:1.8;">
-                • Трекер региона + RoValra (реальный возраст сервера) + уведомления<br/>
-                • Быстрый Реджойн, Регион-Снайпер, Пустые сервера и Инвайт-ссылка<br/>
-                • Двусторонний переводчик чата (OCR входящий + RU→EN сленг по хоткею)<br/>
-                • Macro Studio + Умный Anti-AFK (обход 20 минут) + Авто-реконнект<br/>
-                • Quick Launch Hub, Alt-менеджер, Инспектор скинов, Радар обнов и Discord RPC
-              </p>
-            </div>
+          <div class="card">
+            <div class="card-title">🚀 Финальный Этап 3 — Сеть, Переводчик и Мега-Комбайн <span class="pill-tag">Следующий шаг</span></div>
+            <p class="card-desc" style="line-height:1.9;">
+              • Трекер региона сервера + реальный возраст сервера (RoValra API) + стеклянные уведомления справа снизу<br/>
+              • Быстрый Реджойн, Регион-Снайпер, Чёрный список регионов, Поиск пустых серверов и Копирование инвайт-ссылки<br/>
+              • Двусторонний переводчик чата (OCR перевод сообщений иностранцев + перевод твоего RU → EN со сленгом по хоткею)<br/>
+              • Macro Studio (запись комбо, Hold/Toggle, автокликер) + Умный Anti-AFK (обход 20 минут) + Авто-реконнект<br/>
+              • Сетка окон Multi-Instance + Эко-режим ОЗУ + Авто-профили под каждую игру<br/>
+              • Quick Launch Hub (карточки любимых плейсов + ярлыки на рабочий стол), Alt-менеджер, VIP-сервера, Инспектор скинов, Радар обнов и Умный Discord RPC
+            </p>
           </div>
         </section>
       </div>

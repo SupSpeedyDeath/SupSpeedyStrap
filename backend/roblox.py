@@ -3,11 +3,20 @@ import sys
 import shutil
 import subprocess
 from pathlib import Path
-from .config import ConfigManager
+from .config import ConfigManager, get_data_dir
 from .avatar_mods import AvatarModManager
 from .fastflags import FastFlagManager
 from .basic_settings import BasicSettingsEditor
+from .mods import AssetModManager
 from .rust_bridge import RustCoreBridge
+
+
+def get_self_command(extra_args: list) -> list:
+    if getattr(sys, "frozen", False):
+        return [sys.executable] + extra_args
+    main_py = Path(__file__).resolve().parent.parent / "main.py"
+    return [sys.executable, str(main_py)] + extra_args
+
 
 class RobloxManager:
     def __init__(self, cfg: ConfigManager, rust: RustCoreBridge):
@@ -16,9 +25,9 @@ class RobloxManager:
         self.avatar_mods = AvatarModManager()
         self.fastflags = FastFlagManager()
         self.basic_settings = BasicSettingsEditor()
+        self.asset_mods = AssetModManager()
 
     def find_installations(self) -> dict:
-        """Locate active RobloxPlayerBeta.exe and RobloxStudioBeta.exe."""
         roots = []
         if os.name == "nt":
             local = os.environ.get("LOCALAPPDATA")
@@ -75,75 +84,135 @@ class RobloxManager:
         merged.update(ff_cfg.get("custom_json", {}))
         return merged
 
+    def is_overlay_daemon_running(self) -> bool:
+        pid_file = get_data_dir() / "overlay_daemon.pid"
+        if not pid_file.exists():
+            return False
+        try:
+            pid = int(pid_file.read_text(encoding="utf-8").strip())
+            if os.name == "nt":
+                out = subprocess.check_output(
+                    ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+                    text=True,
+                    creationflags=0x08000000,
+                )
+                return str(pid) in out
+            else:
+                os.kill(pid, 0)
+                return True
+        except Exception:
+            return False
+
+    def start_overlay_daemon(self) -> dict:
+        if self.is_overlay_daemon_running():
+            return {"ok": True, "running": True, "already": True}
+        stop_file = get_data_dir() / "overlay_daemon.stop"
+        if stop_file.exists():
+            try: stop_file.unlink()
+            except Exception: pass
+        cmd = get_self_command(["--overlay-daemon"])
+        flags = 0x00000008 if os.name == "nt" else 0
+        subprocess.Popen(cmd, creationflags=flags)
+        return {"ok": True, "running": True}
+
+    def stop_overlay_daemon(self) -> dict:
+        stop_file = get_data_dir() / "overlay_daemon.stop"
+        stop_file.write_text("stop", encoding="utf-8")
+        # Also guarantee gamma LUT is reset immediately
+        self.rust.reset_gamma_ramp()
+        return {"ok": True, "running": False}
+
     def prepare_before_launch(self) -> dict:
-        """
-        Pre-launch pipeline:
-        1. Avatar Update Guard (re-applies Korblox/Headless if Roblox updated)
-        2. GlobalBasicSettings_13.xml sync
-        3. Official Allowlist FastFlags (or clean vanilla in Stealth Mode)
-        4. Multi-Instance Rust Mutex
-        """
         pdir = self.get_player_dir()
         if not pdir:
             return {"ok": False, "error": "Roblox не найден на ПК."}
 
         launch_cfg = self.cfg.data["launch"]
         av_cfg = self.cfg.data["avatar_mods"]
+        mods_cfg = self.cfg.data["mods"]
         stealth = bool(launch_cfg.get("stealth_mode", False))
 
-        # 1. Avatar Update Guard
+        # 1. Avatar Update Guard (Korblox & Headless)
         if av_cfg.get("auto_reapply_on_update", True):
             if av_cfg.get("headless_enabled"):
                 self.avatar_mods.apply_headless(pdir, True)
             if av_cfg.get("korblox_enabled"):
                 self.avatar_mods.apply_korblox(pdir, True)
 
-        # Save latest detected version hash
+        # 2. Asset Gallery Mods Guard (cursors, skybox, oof, font, smooth plastic)
+        if mods_cfg.get("auto_reapply_on_update", True):
+            self.asset_mods.apply_all_from_config(pdir, mods_cfg)
+
         self.cfg.update_section("launch", {"last_version_hash": pdir.name})
 
-        # 2. GlobalBasicSettings (safe native settings)
+        # 3. GlobalBasicSettings (safe native FPS/graphics)
         self.basic_settings.apply(self.cfg.data["basic_settings"])
 
-        # 3. FastFlags or Stealth Mode clean
+        # 4. FastFlags or Stealth Mode clean
         flags = {} if stealth else self.get_active_flags()
         self.fastflags.apply_to_roblox(pdir, flags, stealth_mode=stealth)
 
-        # 4. Multi-Instance via Rust core
+        # 5. Multi-Instance via Rust core
         if launch_cfg.get("multi_instance", False):
             self.rust.enable_multi_instance()
         else:
             self.rust.disable_multi_instance()
 
+        # 6. Auto-start Overlay Daemon if any overlay/shader is enabled
+        ov = self.cfg.data.get("overlays", {})
+        sh = self.cfg.data.get("shaders", {})
+        any_ov = (
+            ov.get("daemon_enabled")
+            or ov.get("hud", {}).get("enabled")
+            or ov.get("keystrokes", {}).get("enabled")
+            or ov.get("music", {}).get("enabled")
+            or ov.get("crosshair", {}).get("enabled")
+            or sh.get("enabled")
+        )
+        if any_ov:
+            self.start_overlay_daemon()
+
         return {"ok": True, "player_dir": str(pdir), "stealth": stealth}
 
-    def launch_roblox(self, launch_uri: str = None) -> dict:
-        prep = self.prepare_before_launch()
-        if not prep.get("ok"):
-            return prep
-
+    def launch_roblox_prepared(self, prep: dict, launch_uri: str = None) -> dict:
         pdir = Path(prep["player_dir"])
         exe = pdir / "RobloxPlayerBeta.exe"
         if not exe.exists():
             return {"ok": False, "error": "RobloxPlayerBeta.exe не найден."}
 
         cmd = [str(exe)]
-        if launch_uri:
-            cmd.append(launch_uri)
-        else:
-            cmd.append("--app")
-
+        cmd.append(launch_uri if launch_uri else "--app")
         try:
-            creationflags = 0x00000008 if os.name == "nt" else 0  # DETACHED_PROCESS
+            creationflags = 0x00000008 if os.name == "nt" else 0
             subprocess.Popen(cmd, cwd=str(pdir), creationflags=creationflags)
             return {"ok": True, "launched": str(exe), "stealth": prep["stealth"]}
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
+    def launch_roblox(self, launch_uri: str = None) -> dict:
+        prep = self.prepare_before_launch()
+        if not prep.get("ok"):
+            return prep
+        return self.launch_roblox_prepared(prep, launch_uri)
+
+    def launch_via_custom_splash(self) -> dict:
+        """Spawns our custom SupSpeedyStrap Splash Screen process to launch Roblox."""
+        if not self.cfg.data.get("splash", {}).get("enabled", True):
+            return self.launch_roblox()
+        cmd = get_self_command(["--launch-with-splash"])
+        flags = 0x00000008 if os.name == "nt" else 0
+        subprocess.Popen(cmd, creationflags=flags)
+        return {"ok": True, "via_splash": True}
+
+    def preview_custom_splash(self) -> dict:
+        cmd = get_self_command(["--preview-splash"])
+        flags = 0x00000008 if os.name == "nt" else 0
+        subprocess.Popen(cmd, creationflags=flags)
+        return {"ok": True}
+
     def clean_cache(self) -> dict:
-        """1-Click Cache Cleaner: clears Roblox temp/downloads/http/logs safely without touching mods."""
         if os.name != "nt":
             return {"ok": True, "freed_mb": 0.0, "cleaned": []}
-
         local = Path(os.environ.get("LOCALAPPDATA", ""))
         temp = Path(os.environ.get("TEMP", ""))
         targets = [
@@ -171,11 +240,9 @@ class RobloxManager:
                 except Exception:
                     pass
             cleaned.append(str(t.name))
-
         return {"ok": True, "freed_mb": round(freed_bytes / (1024 * 1024), 2), "cleaned": cleaned}
 
     def repair_roblox(self) -> dict:
-        """Triggers official RobloxPlayerLauncher.exe to verify & repair client files."""
         pdir = self.get_player_dir()
         if pdir:
             launcher = pdir / "RobloxPlayerLauncher.exe"
@@ -185,7 +252,6 @@ class RobloxManager:
         return {"ok": False, "error": "RobloxPlayerLauncher.exe не найден. Скачайте установщик с roblox.com."}
 
     def trim_running_roblox_ram(self) -> dict:
-        """Eco RAM trimmer for active RobloxPlayerBeta.exe processes using Rust core."""
         if os.name != "nt":
             return {"ok": False, "trimmed": 0}
         try:

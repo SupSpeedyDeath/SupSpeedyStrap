@@ -1,5 +1,5 @@
 #define MyAppName "SupSpeedyStrap"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "2.0.0"
 #define MyAppPublisher "SupSpeedy"
 #define MyAppExeName "SupSpeedyStrap.exe"
 
