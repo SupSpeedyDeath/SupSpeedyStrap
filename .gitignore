@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+dist/
+build/
+release_out/
+*.spec
+ssstrap_core.dll
+rust_core/target/
